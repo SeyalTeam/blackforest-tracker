@@ -310,6 +310,15 @@ class _ReviewListScreenState extends State<ReviewListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final effectiveRole = _userRole.isNotEmpty
+        ? _userRole
+        : (widget.userRole ?? '').trim();
+    final normalizedRole = effectiveRole
+        .trim()
+        .replaceAll(' ', '')
+        .replaceAll('_', '')
+        .toLowerCase();
+
     return DefaultTabController(
       length: 3,
       child: CommonScaffold(
@@ -319,23 +328,29 @@ class _ReviewListScreenState extends State<ReviewListScreen> {
         ],
         bottomNavigationBar: widget.showKitchenFooter
             ? (widget.footerMode == 'STOCK'
-                ? StockFooter(
-                    selectedTab: StockFooterTab.review,
-                    onSelected: _handleStockFooterSelection,
-                    stockBadgeCount: widget.stockBadgeCount,
-                    liveBadgeCount: widget.liveBadgeCount,
-                    reviewBadgeCount: widget.reviewBadgeCount,
-                    chatBadgeCount: widget.chatBadgeCount,
-                    isChef: true,
-                  )
-                : KitchenFooter(
-                    selectedTab: KitchenFooterTab.review,
-                    onSelected: _handleKitchenFooterSelection,
-                    stockBadgeCount: widget.stockBadgeCount,
-                    liveBadgeCount: widget.liveBadgeCount,
-                    reviewBadgeCount: widget.reviewBadgeCount,
-                    chatBadgeCount: widget.chatBadgeCount,
-                  ))
+                  ? StockFooter(
+                      selectedTab: StockFooterTab.review,
+                      onSelected: _handleStockFooterSelection,
+                      stockBadgeCount: widget.stockBadgeCount,
+                      liveBadgeCount: widget.liveBadgeCount,
+                      reviewBadgeCount: widget.reviewBadgeCount,
+                      chatBadgeCount: widget.chatBadgeCount,
+                      isChef: normalizedRole == 'chef',
+                      isDriver: normalizedRole == 'driver',
+                      isManager: normalizedRole == 'manager',
+                      userRole: effectiveRole,
+                    )
+                  : KitchenFooter(
+                      selectedTab: KitchenFooterTab.review,
+                      onSelected: _handleKitchenFooterSelection,
+                      stockBadgeCount: widget.stockBadgeCount,
+                      liveBadgeCount: widget.liveBadgeCount,
+                      reviewBadgeCount: widget.reviewBadgeCount,
+                      chatBadgeCount: widget.chatBadgeCount,
+                      isDriver: normalizedRole == 'driver',
+                      isStoreKeeper: normalizedRole == 'storekeeper',
+                      userRole: effectiveRole,
+                    ))
             : null,
         body: Column(
           children: [
@@ -395,6 +410,13 @@ class _ReviewListScreenState extends State<ReviewListScreen> {
       case StockFooterTab.review:
         break;
       case StockFooterTab.chat:
+        final effectiveRole = _userRole.isNotEmpty
+            ? _userRole
+            : (widget.userRole ?? '').trim();
+        final normalizedRole = effectiveRole
+            .replaceAll(' ', '')
+            .replaceAll('_', '')
+            .toLowerCase();
         Navigator.pushReplacement(
           context,
           smoothPageRoute(
@@ -407,7 +429,9 @@ class _ReviewListScreenState extends State<ReviewListScreen> {
               reviewBadgeCount: widget.reviewBadgeCount,
               chatBadgeCount: widget.chatBadgeCount,
               footerMode: 'STOCK',
+              isStoreKeeper: normalizedRole == 'storekeeper',
               branchId: widget.branchId,
+              userRole: effectiveRole,
             ),
           ),
         );
@@ -437,6 +461,13 @@ class _ReviewListScreenState extends State<ReviewListScreen> {
       case KitchenFooterTab.review:
         break;
       case KitchenFooterTab.chat:
+        final effectiveRole = _userRole.isNotEmpty
+            ? _userRole
+            : (widget.userRole ?? '').trim();
+        final normalizedRole = effectiveRole
+            .replaceAll(' ', '')
+            .replaceAll('_', '')
+            .toLowerCase();
         Navigator.pushReplacement(
           context,
           smoothPageRoute(
@@ -449,7 +480,9 @@ class _ReviewListScreenState extends State<ReviewListScreen> {
               reviewBadgeCount: widget.reviewBadgeCount,
               chatBadgeCount: widget.chatBadgeCount,
               footerMode: 'KITCHEN',
+              isStoreKeeper: normalizedRole == 'storekeeper',
               branchId: widget.branchId,
+              userRole: effectiveRole,
             ),
           ),
         );

@@ -39,8 +39,11 @@ import 'tracker_contact_book_page.dart';
 import 'tracker_realtime_service.dart';
 import 'chef_category_management_screen.dart';
 import 'chef_cleaning_audit_dialog.dart';
+import 'chef_products_menu_page.dart';
 import 'app_grid_settings.dart';
 import 'accountant_cashdrawer_page.dart';
+import 'attendance_flow_pages.dart';
+import 'daily_tasks_page.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -69,6 +72,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   List<dynamic> _recentOrders = [];
   bool _isLoading = true;
   String _userRole = '';
+  String _userName = '';
+  String _userBranchName = '';
   bool _isKitchenEnabled = false;
   bool _isStockEnabled = false;
   bool _isAuditDialogShowing = false;
@@ -251,6 +256,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  Widget _buildHomeHeroBanner() {
+    final canOpenTasks =
+        AttendanceManager.isAttendanceMandatoryRole(_userRole);
+    return IFoodzHomeHeroCard(
+      userName: _userName,
+      userRole: _userRole,
+      branchName: _userBranchName,
+      onTasksTap: canOpenTasks
+          ? () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const DailyTasksPage(),
+                ),
+              );
+            }
+          : null,
+    );
+  }
+
   Widget _buildStoreKeeperGridItem(
     BuildContext context, {
     required String title,
@@ -259,77 +284,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     required VoidCallback onTap,
     int badgeCount = 0,
   }) {
-    return InkWell(
+    return IFoodzGlassFeatureTile(
+      title: title,
+      icon: icon,
+      color: color,
       onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.grey.shade200),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.02),
-                  blurRadius: 6,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: color.withValues(alpha: 0.1),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      icon,
-                      color: color,
-                      size: 22,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    title,
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.black87,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (badgeCount > 0)
-            Positioned(
-              top: -6,
-              right: -6,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.red,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.white, width: 1.5),
-                ),
-                child: Text(
-                  badgeCount > 99 ? '99+' : badgeCount.toString(),
-                  style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
-                ),
-              ),
-            ),
-        ],
-      ),
+      badgeCount: badgeCount,
+      iconSize: 22,
+      fontSize: 13.5,
+      maxLines: 2,
     );
   }
 
@@ -467,6 +430,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _storage.read(key: 'managerCompanyIds'),
       _storage.read(key: 'userStockCategoryIds'),
       _storage.read(key: 'userKitchenName'),
+      _storage.read(key: 'userName'),
+      _storage.read(key: 'branchName'),
     ]);
 
     final role = values[0];
@@ -479,6 +444,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final managerCompaniesStr = values[8];
     final stockCatIds = values[9];
     final kName = values[10];
+    String syncedName = (values[11] ?? '').trim();
+    String syncedBranchName = (values[12] ?? '').trim();
 
     String syncedRole = role ?? '';
     String syncedIsKit = isKit ?? 'false';
@@ -495,6 +462,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (mounted && syncedRole.isNotEmpty) {
       setState(() {
         _userRole = syncedRole.toLowerCase();
+        _userName = syncedName;
+        _userBranchName = syncedBranchName;
         _userKitchenName = syncedKitchenName;
         _isKitchenEnabled = syncedIsKit == 'true';
         _isStockEnabled = syncedIsStk == 'true';
@@ -512,6 +481,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (profile.isNotEmpty) {
         uId = (profile['id'] ?? profile['_id'])?.toString() ?? '';
         final profileRole = profile['role']?.toString().toLowerCase() ?? '';
+        final profileName =
+            (profile['name'] ?? profile['username'] ?? '').toString().trim();
+        if (profileName.isNotEmpty) {
+          syncedName = profileName;
+          await _storage.write(key: 'userName', value: profileName);
+        }
+        final profileBranch = profile['branch'];
+        if (profileBranch is Map &&
+            (profileBranch['name']?.toString().trim().isNotEmpty ?? false)) {
+          syncedBranchName = profileBranch['name'].toString().trim();
+          await _storage.write(key: 'branchName', value: syncedBranchName);
+        } else if (profile['employee'] is Map &&
+            profile['employee']['branch'] is Map &&
+            (profile['employee']['branch']['name']
+                    ?.toString()
+                    .trim()
+                    .isNotEmpty ??
+                false)) {
+          syncedBranchName =
+              profile['employee']['branch']['name'].toString().trim();
+          await _storage.write(key: 'branchName', value: syncedBranchName);
+        }
         final profileIsKitchen = profile['isKitchen'] is bool
             ? profile['isKitchen'] as bool
             : (profile['isKitchen'] == true || profileRole == 'kitchen');
@@ -670,6 +661,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (mounted) {
       setState(() {
         _userRole = syncedRole.isNotEmpty ? syncedRole.toLowerCase() : (role?.toLowerCase() ?? '');
+        if (syncedName.isNotEmpty) _userName = syncedName;
+        if (syncedBranchName.isNotEmpty) _userBranchName = syncedBranchName;
         _userBranchId = bId ?? '';
         _userKitchenId = syncedKitchenId;
         _userKitchenName = syncedKitchenName;
@@ -2530,101 +2523,59 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     required VoidCallback onTap,
     int badgeCount = 0,
   }) {
-    return InkWell(
+    return IFoodzGlassFeatureTile(
+      title: title,
+      icon: icon,
+      color: color,
       onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Container(
-            width: double.infinity,
-            height: double.infinity,
-            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.grey.shade200),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.02),
-                  blurRadius: 6,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.1),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    icon,
-                    color: color,
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.black87,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (badgeCount > 0)
-            Positioned(
-              top: -6,
-              right: -6,
-              child: Container(
-                padding: const EdgeInsets.all(4),
-                decoration: const BoxDecoration(
-                  color: Colors.red,
-                  shape: BoxShape.circle,
-                ),
-                constraints: const BoxConstraints(
-                  minWidth: 20,
-                  minHeight: 20,
-                ),
-                child: Center(
-                  child: Text(
-                    '$badgeCount',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
+      badgeCount: badgeCount,
+      iconSize: 22,
+      fontSize: 13.5,
+      maxLines: 2,
     );
   }
 
   Widget _buildChefRawMaterialTabBody() {
     return Container(
-      color: Colors.grey[50],
-      child: Padding(
-        padding: const EdgeInsets.all(24.0),
+      width: double.infinity,
+      height: double.infinity,
+      decoration: AttendanceFlowTheme.pageGradient,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            _buildHomeHeroBanner(),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Container(
+                  width: 4,
+                  height: 16,
+                  decoration: BoxDecoration(
+                    color: AttendanceFlowTheme.pinkGlow,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Text(
+                  'KITCHEN & STOCK',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFFFBCFE8),
+                    letterSpacing: 1.1,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
             GridView.count(
               crossAxisCount: MediaQuery.of(context).size.width > 600 ? 5 : 3,
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              crossAxisSpacing: 10,
-              mainAxisSpacing: 10,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 12,
               childAspectRatio: 0.95,
               children: [
                 _buildChefGridItemWithBadge(
@@ -2712,6 +2663,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   },
                   badgeCount: _stockCount,
                 ),
+                _buildChefGridItemWithBadge(
+                  context,
+                  title: 'My Products & Menu',
+                  icon: Icons.restaurant_menu_rounded,
+                  color: AttendanceFlowTheme.magenta,
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => MyProductsMenuPage(
+                          userRole: _userRole,
+                          kitchenCategoryIds: _userKitchenCategoryIds,
+                          stockCategoryIds: _userStockCategoryIds,
+                        ),
+                      ),
+                    );
+                  },
+                  badgeCount: 0,
+                ),
               ],
             ),
           ],
@@ -2722,14 +2692,46 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _buildAccountantHome() {
     return Scaffold(
-      backgroundColor: Colors.grey[50],
+      backgroundColor: AttendanceFlowTheme.bgTop,
       appBar: AppBar(
-        title: const Text('Accountant', style: TextStyle(fontWeight: FontWeight.bold)),
-        backgroundColor: Colors.black,
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const IFoodzBrandTitle(fontSize: 22),
+            const SizedBox(width: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: AttendanceFlowTheme.magenta.withValues(alpha: 0.25),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.5),
+                ),
+              ),
+              child: const Text(
+                'Accountant',
+                style: TextStyle(
+                  color: Color(0xFFFBCFE8),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+        backgroundColor: AttendanceFlowTheme.bgTop,
         foregroundColor: Colors.white,
+        elevation: 0,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Container(
+            height: 1,
+            color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.2),
+          ),
+        ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.call_rounded, color: Colors.greenAccent),
+            icon: const Icon(Icons.call_rounded, color: Color(0xFF4ADE80)),
             tooltip: 'Live Contacts & Call History',
             onPressed: () {
               Navigator.push(
@@ -2763,35 +2765,42 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
         ],
       ),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
+      body: Container(
+        width: double.infinity,
+        height: double.infinity,
+        decoration: AttendanceFlowTheme.pageGradient,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),
           child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              InkWell(
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const AccountantCashDrawerPage(),
-                    ),
-                  );
-                },
-                borderRadius: BorderRadius.circular(20),
+              _buildHomeHeroBanner(),
+              const SizedBox(height: 28),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 360),
                 child: Container(
                   width: double.infinity,
-                  constraints: const BoxConstraints(maxWidth: 340),
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 36),
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 30),
                   decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: Colors.teal.shade100, width: 1.5),
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFFE6DAFA), Color(0xFFD3C0F2)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(
+                      color: const Color(0xFFC0A5EE),
+                      width: 1.3,
+                    ),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.teal.withOpacity(0.08),
-                        blurRadius: 16,
-                        offset: const Offset(0, 6),
+                        color: Colors.black.withValues(alpha: 0.35),
+                        blurRadius: 18,
+                        offset: const Offset(0, 8),
+                      ),
+                      BoxShadow(
+                        color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.18),
+                        blurRadius: 12,
+                        offset: const Offset(0, 2),
                       ),
                     ],
                   ),
@@ -2800,56 +2809,49 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     children: [
                       Container(
                         padding: const EdgeInsets.all(20),
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFE6FFFA),
+                        decoration: BoxDecoration(
+                          color: AttendanceFlowTheme.magenta.withValues(alpha: 0.12),
                           shape: BoxShape.circle,
+                          border: Border.all(
+                            color: AttendanceFlowTheme.magenta.withValues(alpha: 0.35),
+                          ),
                         ),
                         child: const Icon(
                           Icons.account_balance_wallet_rounded,
-                          size: 52,
-                          color: Color(0xFF0F766E),
+                          size: 48,
+                          color: AttendanceFlowTheme.magenta,
                         ),
                       ),
-                      const SizedBox(height: 20),
+                      const SizedBox(height: 18),
                       const Text(
                         'Cash Drawer',
                         style: TextStyle(
                           fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF1E293B),
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF210A3A),
                         ),
                       ),
                       const SizedBox(height: 8),
-                      Text(
+                      const Text(
                         'Tap to access and open the cash register',
                         style: TextStyle(
                           fontSize: 13,
-                          color: Colors.grey.shade600,
+                          color: Color(0xFF5B4378),
+                          fontWeight: FontWeight.w500,
                         ),
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 22),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF0F766E),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              'Open Drawer',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
-                              ),
+                      GlowingPrimaryButton(
+                        label: 'OPEN DRAWER →',
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => const AccountantCashDrawerPage(),
                             ),
-                            SizedBox(width: 8),
-                            Icon(Icons.arrow_forward_rounded, color: Colors.white, size: 16),
-                          ],
-                        ),
+                          );
+                        },
                       ),
                     ],
                   ),
@@ -2865,10 +2867,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     if (_userRole.isEmpty) {
-      return const Scaffold(
-        backgroundColor: Colors.white,
-        body: Center(
-          child: CircularProgressIndicator(),
+      return Scaffold(
+        backgroundColor: AttendanceFlowTheme.bgTop,
+        body: Container(
+          decoration: AttendanceFlowTheme.pageGradient,
+          child: const Center(
+            child: CircularProgressIndicator(
+              color: AttendanceFlowTheme.pinkGlow,
+            ),
+          ),
         ),
       );
     }
@@ -2880,14 +2887,46 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     if (_isStoreKeeper) {
       return Scaffold(
-        backgroundColor: Colors.grey[50],
+        backgroundColor: AttendanceFlowTheme.bgTop,
         appBar: AppBar(
-          title: const Text('Store Keeper'),
-          backgroundColor: Colors.black,
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const IFoodzBrandTitle(fontSize: 22),
+              const SizedBox(width: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AttendanceFlowTheme.magenta.withValues(alpha: 0.25),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.5),
+                  ),
+                ),
+                child: const Text(
+                  'Store Keeper',
+                  style: TextStyle(
+                    color: Color(0xFFFBCFE8),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          backgroundColor: AttendanceFlowTheme.bgTop,
           foregroundColor: Colors.white,
+          elevation: 0,
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(1),
+            child: Container(
+              height: 1,
+              color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.2),
+            ),
+          ),
           actions: [
             IconButton(
-              icon: const Icon(Icons.call_rounded, color: Colors.greenAccent),
+              icon: const Icon(Icons.call_rounded, color: Color(0xFF4ADE80)),
               tooltip: 'Live Contacts & Call History',
               onPressed: () {
                 Navigator.push(
@@ -2922,113 +2961,120 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ],
         ),
         body: Container(
-          color: Colors.grey[50],
-          child: Padding(
-            padding: const EdgeInsets.all(24.0),
+          decoration: AttendanceFlowTheme.pageGradient,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const SizedBox(height: 16),
-                Text(
-                  'RAW MATERIAL',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.grey[600],
-                    letterSpacing: 1.2,
-                  ),
+                _buildHomeHeroBanner(),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Container(
+                      width: 4,
+                      height: 16,
+                      decoration: BoxDecoration(
+                        color: AttendanceFlowTheme.pinkGlow,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'RAW MATERIAL',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFFFBCFE8),
+                        letterSpacing: 1.2,
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 12),
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.only(top: 8, bottom: 24),
-                    children: [
-                      GridView.count(
-                        crossAxisCount: MediaQuery.of(context).size.width > 600 ? 5 : 3,
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        crossAxisSpacing: 10,
-                        mainAxisSpacing: 10,
-                        childAspectRatio: 0.95,
-                        children: [
-                          _buildStoreKeeperGridItem(
-                            context,
-                            title: 'New Bill',
-                            icon: Icons.receipt_long_rounded,
-                            color: Colors.teal,
-                            onTap: () {
-                              Navigator.push(context, MaterialPageRoute(builder: (_) => const RawMaterialDealerSelectionScreen()));
-                            },
-                          ),
-                          _buildStoreKeeperGridItem(
-                            context,
-                            title: 'Instock Entry',
-                            icon: Icons.fact_check_rounded,
-                            color: const Color(0xFF11998E),
-                            onTap: () {
-                              Navigator.push(context, MaterialPageRoute(builder: (_) => const RawMaterialInstockCategoryScreen()));
-                            },
-                          ),
-                          _buildStoreKeeperGridItem(
-                            context,
-                            title: 'Order Dealer',
-                            icon: Icons.add_shopping_cart_rounded,
-                            color: Colors.green,
-                            onTap: () {
-                              Navigator.push(context, MaterialPageRoute(builder: (_) => const DealerOrderSelectionScreen()));
-                            },
-                          ),
-                          _buildStoreKeeperGridItem(
-                            context,
-                            title: 'Prod Reqs',
-                            icon: Icons.kitchen_rounded,
-                            color: Colors.deepOrange,
-                            badgeCount: _pendingProdRequestsCount,
-                            onTap: () async {
-                              await Navigator.push(context, MaterialPageRoute(builder: (_) => const StoreKeeperProductionRequestsScreen()));
-                              _fetchPendingProductionRequestsCount();
-                            },
-                          ),
-                          _buildStoreKeeperGridItem(
-                            context,
-                            title: 'Bill List',
-                            icon: Icons.receipt_rounded,
-                            color: Colors.indigoAccent,
-                            onTap: () {
-                              Navigator.push(context, MaterialPageRoute(builder: (_) => const RawMaterialBillingsListScreen()));
-                            },
-                          ),
-                          _buildStoreKeeperGridItem(
-                            context,
-                            title: 'Dealer',
-                            icon: Icons.local_shipping_rounded,
-                            color: Colors.purpleAccent,
-                            onTap: () {
-                              Navigator.push(context, MaterialPageRoute(builder: (_) => const CreateRawMaterialDealerScreen()));
-                            },
-                          ),
-                          _buildStoreKeeperGridItem(
-                            context,
-                            title: 'Product',
-                            icon: Icons.inventory_2_rounded,
-                            color: Colors.orangeAccent,
-                            onTap: () {
-                              Navigator.push(context, MaterialPageRoute(builder: (_) => const CreateRawMaterialScreen()));
-                            },
-                          ),
-                          _buildStoreKeeperGridItem(
-                            context,
-                            title: 'Category',
-                            icon: Icons.category_rounded,
-                            color: Colors.blueAccent,
-                            onTap: () {
-                              Navigator.push(context, MaterialPageRoute(builder: (_) => const RawMaterialCategoryScreen()));
-                            },
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
+                GridView.count(
+                  crossAxisCount: MediaQuery.of(context).size.width > 600 ? 5 : 3,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 12,
+                  childAspectRatio: 0.95,
+                  children: [
+                    _buildStoreKeeperGridItem(
+                      context,
+                      title: 'New Bill',
+                      icon: Icons.receipt_long_rounded,
+                      color: Colors.teal,
+                      onTap: () {
+                        Navigator.push(context, MaterialPageRoute(builder: (_) => const RawMaterialDealerSelectionScreen()));
+                      },
+                    ),
+                    _buildStoreKeeperGridItem(
+                      context,
+                      title: 'Instock Entry',
+                      icon: Icons.fact_check_rounded,
+                      color: const Color(0xFF11998E),
+                      onTap: () {
+                        Navigator.push(context, MaterialPageRoute(builder: (_) => const RawMaterialInstockCategoryScreen()));
+                      },
+                    ),
+                    _buildStoreKeeperGridItem(
+                      context,
+                      title: 'Order Dealer',
+                      icon: Icons.add_shopping_cart_rounded,
+                      color: Colors.green,
+                      onTap: () {
+                        Navigator.push(context, MaterialPageRoute(builder: (_) => const DealerOrderSelectionScreen()));
+                      },
+                    ),
+                    _buildStoreKeeperGridItem(
+                      context,
+                      title: 'Prod Reqs',
+                      icon: Icons.kitchen_rounded,
+                      color: Colors.deepOrange,
+                      badgeCount: _pendingProdRequestsCount,
+                      onTap: () async {
+                        await Navigator.push(context, MaterialPageRoute(builder: (_) => const StoreKeeperProductionRequestsScreen()));
+                        _fetchPendingProductionRequestsCount();
+                      },
+                    ),
+                    _buildStoreKeeperGridItem(
+                      context,
+                      title: 'Bill List',
+                      icon: Icons.receipt_rounded,
+                      color: Colors.indigoAccent,
+                      onTap: () {
+                        Navigator.push(context, MaterialPageRoute(builder: (_) => const RawMaterialBillingsListScreen()));
+                      },
+                    ),
+                    _buildStoreKeeperGridItem(
+                      context,
+                      title: 'Dealer',
+                      icon: Icons.local_shipping_rounded,
+                      color: Colors.purpleAccent,
+                      onTap: () {
+                        Navigator.push(context, MaterialPageRoute(builder: (_) => const CreateRawMaterialDealerScreen()));
+                      },
+                    ),
+                    _buildStoreKeeperGridItem(
+                      context,
+                      title: 'Product',
+                      icon: Icons.inventory_2_rounded,
+                      color: Colors.orangeAccent,
+                      onTap: () {
+                        Navigator.push(context, MaterialPageRoute(builder: (_) => const CreateRawMaterialScreen()));
+                      },
+                    ),
+                    _buildStoreKeeperGridItem(
+                      context,
+                      title: 'Category',
+                      icon: Icons.category_rounded,
+                      color: Colors.blueAccent,
+                      onTap: () {
+                        Navigator.push(context, MaterialPageRoute(builder: (_) => const RawMaterialCategoryScreen()));
+                      },
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -3042,6 +3088,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           reviewBadgeCount: _reviewCount,
           chatBadgeCount: _chatUnreadCount,
           isStoreKeeper: true,
+          userRole: _userRole,
         ),
       );
     }
@@ -3060,32 +3107,70 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     Widget stockBody;
     if (_isManager) {
       // Manager sees the home grid of features
-      stockBody = ManagerHomeGrid(
-        managerCompanyIds: _managerCompanyIds,
+      stockBody = Container(
+        width: double.infinity,
+        height: double.infinity,
+        decoration: AttendanceFlowTheme.pageGradient,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+                child: _buildHomeHeroBanner(),
+              ),
+              ManagerHomeGrid(
+                managerCompanyIds: _managerCompanyIds,
+              ),
+            ],
+          ),
+        ),
       );
     } else if (_stockTabSelected == 0) {
       stockBody = _buildStockAddView();
     } else if (_stockTabSelected == 2) {
       stockBody = _isChef ? _buildChefRawMaterialTabBody() : _buildRawMaterialView();
     } else {
-      stockBody = RefreshIndicator(
-        onRefresh: () => _fetchCounts(forceRefresh: true),
-        child: ListView(
-          padding: const EdgeInsets.all(16.0),
-          children: [
-            if (filteredOrders.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 32.0),
-                child: Center(
-                  child: Text(
-                    'No orders found.',
-                    style: TextStyle(color: Colors.grey),
+      stockBody = Container(
+        width: double.infinity,
+        height: double.infinity,
+        decoration: AttendanceFlowTheme.pageGradient,
+        child: RefreshIndicator(
+          color: AttendanceFlowTheme.pinkGlow,
+          onRefresh: () => _fetchCounts(forceRefresh: true),
+          child: ListView(
+            padding: const EdgeInsets.all(16.0),
+            children: [
+              _buildHomeHeroBanner(),
+              const SizedBox(height: 14),
+              if (filteredOrders.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 42.0),
+                  child: Center(
+                    child: Column(
+                      children: [
+                        Icon(
+                          Icons.receipt_long_rounded,
+                          size: 48,
+                          color: Colors.white.withValues(alpha: 0.3),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          'No live orders right now.',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.7),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              )
-            else
-              ...filteredOrders.map(_buildTicketItem),
-          ],
+                )
+              else
+                ...filteredOrders.map(_buildTicketItem),
+            ],
+          ),
         ),
       );
     }
@@ -3138,7 +3223,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
       ],
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+          ? Container(
+              decoration: AttendanceFlowTheme.pageGradient,
+              child: const Center(
+                child: CircularProgressIndicator(
+                  color: AttendanceFlowTheme.pinkGlow,
+                ),
+              ),
+            )
           : stockBody,
       bottomNavigationBar: StockFooter(
         selectedTab: _isChef
@@ -3152,6 +3244,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         isChef: _isChef,
         isDriver: _userRole == 'driver',
         isManager: _isManager,
+        userRole: _userRole,
       ),
     );
   }
@@ -3199,15 +3292,48 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
       ],
       body: Container(
-        color: const Color(0xFFF6F6F1),
+        decoration: _kitchenTabSelected == KitchenFooterTab.home
+            ? AttendanceFlowTheme.pageGradient
+            : const BoxDecoration(color: Color(0xFFF6F6F1)),
         child: _isLoading
-            ? const Center(child: CircularProgressIndicator())
+            ? Center(
+                child: CircularProgressIndicator(
+                  color: _kitchenTabSelected == KitchenFooterTab.home
+                      ? AttendanceFlowTheme.pinkGlow
+                      : null,
+                ),
+              )
             : _kitchenTabSelected == KitchenFooterTab.home
-                ? Padding(
-                    padding: const EdgeInsets.all(24.0),
+                ? SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        _buildHomeHeroBanner(),
+                        const SizedBox(height: 18),
+                        Row(
+                          children: [
+                            Container(
+                              width: 4,
+                              height: 16,
+                              decoration: BoxDecoration(
+                                color: AttendanceFlowTheme.pinkGlow,
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            const Text(
+                              'KITCHEN',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFFFBCFE8),
+                                letterSpacing: 1.1,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
                         Row(
                           children: [
                             Expanded(
@@ -3255,7 +3381,35 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             ),
                           ),
                           const SizedBox(width: 12),
-                          const Expanded(child: SizedBox.shrink()),
+                          Expanded(
+                            child: _isChef
+                                ? AspectRatio(
+                                    aspectRatio: 1.0,
+                                    child: _buildChefGridItemWithBadge(
+                                      context,
+                                      title: 'My Products & Menu',
+                                      icon: Icons.restaurant_menu_rounded,
+                                      color: AttendanceFlowTheme.magenta,
+                                      onTap: () {
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (context) =>
+                                                MyProductsMenuPage(
+                                              userRole: _userRole,
+                                              kitchenCategoryIds:
+                                                  _userKitchenCategoryIds,
+                                              stockCategoryIds:
+                                                  _userStockCategoryIds,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                      badgeCount: 0,
+                                    ),
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
                         ],
                       ),
                     ],
@@ -3304,6 +3458,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       chatBadgeCount: _chatUnreadCount,
       isDriver: _userRole == 'driver',
       isStoreKeeper: _isStoreKeeper,
+      userRole: _userRole,
     ),
   );
 }
@@ -5094,7 +5249,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               reviewBadgeCount: _reviewCount,
               chatBadgeCount: _chatUnreadCount,
               footerMode: 'STOCK',
+              isStoreKeeper: _isStoreKeeper,
               branchId: _userBranchId,
+              userRole: _userRole,
             ),
           ),
         ).then((_) {
@@ -5170,6 +5327,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               footerMode: 'KITCHEN',
               isStoreKeeper: _isStoreKeeper,
               branchId: _userBranchId,
+              userRole: _userRole,
             ),
           ),
         ).then((_) {
@@ -10317,11 +10475,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // Determine Amounts to Display based on Role
     String label1 = 'Ord';
     double val1 = totalOrdered;
-    Color color1 = Colors.blueGrey;
+    Color label1Color = const Color(0xFF475569);
 
     String label2 = 'Snt';
     double val2 = totalSending;
-    Color color2 = Colors.green;
+    Color label2Color = const Color(0xFF15803D);
 
     if (_userRole == 'chef') {
       label1 = 'Ord';
@@ -10331,166 +10489,215 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } else if (_userRole == 'supervisor') {
       label1 = 'Snt';
       val1 = totalSending;
-      color1 = Colors.red;
+      label1Color = const Color(0xFFDC2626);
       label2 = 'Con';
       val2 = totalConfirmed;
-      color2 = Colors.green;
+      label2Color = const Color(0xFF15803D);
     } else if (_userRole == 'driver') {
       label1 = 'Con';
       val1 = totalConfirmed;
-      color1 = Colors.red;
+      label1Color = const Color(0xFFDC2626);
       label2 = 'Pic';
       val2 = totalPicked;
-      color2 = Colors.green;
+      label2Color = const Color(0xFF15803D);
     }
 
-    return Card(
-      margin: const EdgeInsets.symmetric(vertical: 8),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      elevation: 2,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () {
-          // Role Check
-          if ([
-            'chef',
-            'supervisor',
-            'driver',
-            'factory',
-            'kitchen',
-          ].contains(_userRole)) {
-            final branchId =
-                (order['branch'] is Map
-                        ? (order['branch']['id'] ?? order['branch']['_id'])
-                        : null)
-                    ?.toString();
-            if (branchId == null) return;
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 7),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFFFFFFFF), Color(0xFFF6F0FF)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: const Color(0xFFE5D4FF),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.32),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
+          ),
+          BoxShadow(
+            color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.12),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () {
+            // Role Check
+            if ([
+              'chef',
+              'supervisor',
+              'driver',
+              'factory',
+              'kitchen',
+            ].contains(_userRole)) {
+              final branchId =
+                  (order['branch'] is Map
+                          ? (order['branch']['id'] ?? order['branch']['_id'])
+                          : null)
+                      ?.toString();
+              if (branchId == null) return;
 
-            final orderId = (order['id'] ?? order['_id'])?.toString();
+              final orderId = (order['id'] ?? order['_id'])?.toString();
 
-            // Use Delivery Date for Filter (as per user request)
-            DateTime initialFrom = dDate ?? DateTime.now();
-            DateTime initialTo = dDate ?? DateTime.now();
+              // Use Delivery Date for Filter (as per user request)
+              DateTime initialFrom = dDate ?? DateTime.now();
+              DateTime initialTo = dDate ?? DateTime.now();
 
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => StockOrderReportPage(
-                  initialBranchId: branchId,
-                  initialFromDate: initialFrom,
-                  initialToDate: initialTo,
-                  initialOrderId: orderId,
-                  initialIsReportView: false, // Force Grid
-                  onlyTodayOrdered: isLive,
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => StockOrderReportPage(
+                    initialBranchId: branchId,
+                    initialFromDate: initialFrom,
+                    initialToDate: initialTo,
+                    initialOrderId: orderId,
+                    initialIsReportView: false, // Force Grid
+                    onlyTodayOrdered: isLive,
+                  ),
                 ),
-              ),
-            );
-          } else {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('You are not authorized to update orders.'),
-                duration: Duration(milliseconds: 1000),
-              ),
-            );
-          }
-        },
-        child: Padding(
-          padding: const EdgeInsets.all(12.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Text(
-                    shortCode,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 18,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: isLive ? Colors.red : Colors.green,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      isLive ? 'Live' : 'Stock',
+              );
+            } else {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('You are not authorized to update orders.'),
+                  duration: Duration(milliseconds: 1000),
+                ),
+              );
+            }
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(14.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      shortCode,
                       style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 18,
+                        color: Color(0xFF210A3A),
                       ),
                     ),
-                  ),
-                  const Spacer(),
-                  Text(
-                    billStatus,
-                    style: TextStyle(
-                      color: statusColor,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (cDate != null)
-                        Text(
-                          'Ord: ${dateFormat.format(cDate)}',
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                      if (dDate != null)
-                        Text(
-                          'Del: ${dateFormat.format(dDate)}',
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Inv: $invoiceNo',
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isLive
+                            ? const Color(0xFFFF2E43)
+                            : const Color(0xFF16A34A),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        isLive ? 'Live' : 'Stock',
                         style: const TextStyle(
-                          color: Colors.grey,
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: statusColor.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: statusColor.withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: Text(
+                        billStatus,
+                        style: TextStyle(
+                          color: Color.lerp(statusColor, Colors.black, 0.18) ?? statusColor,
+                          fontWeight: FontWeight.w800,
                           fontSize: 12,
-                          fontWeight: FontWeight.bold,
                         ),
                       ),
-                    ],
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        '$label1: ${currencyFormat.format(val1)}',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
-                          color: color1,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (cDate != null)
+                          Text(
+                            'Ord: ${dateFormat.format(cDate)}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF4C356A),
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        if (dDate != null)
+                          Text(
+                            'Del: ${dateFormat.format(dDate)}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF4C356A),
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Inv: $invoiceNo',
+                          style: const TextStyle(
+                            color: Color(0xFF6B538C),
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
-                      ),
-                      Text(
-                        '$label2: ${currencyFormat.format(val2)}',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
-                          color: color2,
+                      ],
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          '$label1: ${currencyFormat.format(val1)}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 14,
+                            color: label1Color,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ],
+                        Text(
+                          '$label2: ${currencyFormat.format(val2)}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 14,
+                            color: label2Color,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -10534,6 +10741,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     MaterialPageRoute(
                       builder: (context) => ReviewListScreen(
                         companyIds: _managerCompanyIds,
+                        userRole: _userRole,
                       ),
                     ),
                   );

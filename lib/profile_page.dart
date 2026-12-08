@@ -26,6 +26,9 @@ import 'duty_start_page.dart';
 import 'duty_end_page.dart';
 import 'rank_card_page.dart';
 import 'home.dart';
+import 'attendance_flow_pages.dart';
+import 'app_grid_settings.dart';
+import 'accountant_printer_settings_page.dart';
 
 class ProfilePage extends StatefulWidget {
   final bool isLockedForAttendance;
@@ -54,6 +57,7 @@ class _ProfilePageState extends State<ProfilePage> {
   String? _employeePhone;
   bool _isLoggingOut = false;
   bool _isProcessingPunch = false;
+  bool _isTransitioningToCompleted = false;
   String? _attendanceDocId;
   bool _hasActiveSession = false;
   bool _activeSessionHasPhoto = true;
@@ -90,6 +94,7 @@ class _ProfilePageState extends State<ProfilePage> {
   @override
   void initState() {
     super.initState();
+    AppGridSettings.init();
     _loadEmployeeData();
     _fetchReportCard();
     _notificationSubscription = NotificationService().onNotificationClick
@@ -784,18 +789,18 @@ class _ProfilePageState extends State<ProfilePage> {
               continue;
             }
 
-            // ── Only count today's sessions toward the work timer ─────────
-            if (punchOut != null) {
+            // ── Only count today's sessions toward the work timer & auto-reentry state ──
+            final isToday =
+                punchIn.isAfter(localMidnight) ||
+                (punchOut != null && punchOut.isAfter(localMidnight));
+
+            if (isToday && punchOut != null) {
               if (latestPunchOutTime == null ||
                   punchOut.isAfter(latestPunchOutTime)) {
                 latestPunchOutTime = punchOut;
                 latestPunchOutType = rawActivity['punchOutType']?.toString();
               }
             }
-
-            final isToday =
-                punchIn.isAfter(localMidnight) ||
-                (punchOut != null && punchOut.isAfter(localMidnight));
 
             final duration = punchOut != null
                 ? Duration(
@@ -1073,7 +1078,6 @@ class _ProfilePageState extends State<ProfilePage> {
       setState(() {
         _capturedPunchInPhoto = File(capturedFile.path);
       });
-      await _submitPunchIn(isAuto: true);
     }
   }
 
@@ -1170,12 +1174,16 @@ class _ProfilePageState extends State<ProfilePage> {
     }
 
     final now = DateTime.now();
+    final bool hasExistingSessionToday = _attendanceDocId != null &&
+        _rawActivities.any((a) => a is Map && a['type'] == 'session');
+    final String effectivePunchInType =
+        (isAuto && hasExistingSessionToday) ? 'auto' : 'manual';
     final newActivity = {
       'type': 'session',
       'punchIn': now.toUtc().toIso8601String(),
       'status': 'active',
       'capturedImage': mediaId,
-      'punchInType': isAuto ? 'auto' : 'manual',
+      'punchInType': effectivePunchInType,
       if (position != null) 'latitude': position.latitude,
       if (position != null) 'longitude': position.longitude,
     };
@@ -1195,32 +1203,7 @@ class _ProfilePageState extends State<ProfilePage> {
           body: jsonEncode({'activities': updatedActivities}),
         );
         if (response.statusCode == 200) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Successfully punched in!')),
-          );
-          await AttendanceManager.setPunchedInState(true, punchInTime: now.toIso8601String());
-          await _fetchEmployeeProfile();
-          await _fetchAttendance();
-          await _fetchDailyTasks();
-          _lastPunchOutType = null;
-          await _storage.delete(key: 'lastPunchOutType');
-          if (widget.isLockedForAttendance && mounted) {
-            ScaffoldMessenger.of(context).clearSnackBars();
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Attendance recorded! Unlocking workspace...'),
-                backgroundColor: Color(0xFF16A34A),
-                behavior: SnackBarBehavior.floating,
-              ),
-            );
-            Future.delayed(const Duration(milliseconds: 700), () {
-              if (mounted) {
-                Navigator.of(context).pushReplacement(
-                  MaterialPageRoute(builder: (_) => const HomeScreen()),
-                );
-              }
-            });
-          }
+          await _handlePunchInSuccess(now, mediaId);
         }
       } else {
         final localMidnight = DateTime(now.year, now.month, now.day);
@@ -1244,32 +1227,7 @@ class _ProfilePageState extends State<ProfilePage> {
           }),
         );
         if (response.statusCode == 200 || response.statusCode == 201) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Successfully punched in!')),
-          );
-          await AttendanceManager.setPunchedInState(true, punchInTime: now.toIso8601String());
-          await _fetchEmployeeProfile();
-          await _fetchAttendance();
-          await _fetchDailyTasks();
-          _lastPunchOutType = null;
-          await _storage.delete(key: 'lastPunchOutType');
-          if (widget.isLockedForAttendance && mounted) {
-            ScaffoldMessenger.of(context).clearSnackBars();
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Attendance recorded! Unlocking workspace...'),
-                backgroundColor: Color(0xFF16A34A),
-                behavior: SnackBarBehavior.floating,
-              ),
-            );
-            Future.delayed(const Duration(milliseconds: 700), () {
-              if (mounted) {
-                Navigator.of(context).pushReplacement(
-                  MaterialPageRoute(builder: (_) => const HomeScreen()),
-                );
-              }
-            });
-          }
+          await _handlePunchInSuccess(now, mediaId);
         }
       }
     } catch (e) {
@@ -1280,6 +1238,50 @@ class _ProfilePageState extends State<ProfilePage> {
           _isProcessingPunch = false;
         });
       }
+    }
+  }
+
+  Future<void> _handlePunchInSuccess(DateTime now, String mediaId) async {
+    if (widget.isLockedForAttendance && mounted) {
+      setState(() {
+        _isTransitioningToCompleted = true;
+      });
+    }
+
+    await AttendanceManager.setPunchedInState(
+      true,
+      punchInTime: now.toIso8601String(),
+    );
+    if (!widget.isLockedForAttendance) {
+      await _fetchEmployeeProfile();
+    }
+    await _fetchAttendance();
+    if (!widget.isLockedForAttendance) {
+      await _fetchDailyTasks();
+    }
+    _lastPunchOutType = null;
+    await _storage.delete(key: 'lastPunchOutType');
+
+    if (!mounted) return;
+    if (widget.isLockedForAttendance) {
+      ScaffoldMessenger.of(context).clearSnackBars();
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => AttendanceCompletedPage(
+            employeeName: _employeeName ?? 'Team Member',
+            employeeRole: _employeeRole ?? '',
+            branchName: _loginBranchName ?? _branchName ?? 'Branch',
+            punchInTime: now,
+            attendanceId: _attendanceDocId,
+            punchInMediaId: mediaId,
+            needsStartWork: _workStatus == 'not_started',
+          ),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Successfully punched in!')),
+      );
     }
   }
 
@@ -1601,7 +1603,9 @@ class _ProfilePageState extends State<ProfilePage> {
       setState(() {
         _capturedPunchInPhoto = File(capturedFile.path);
       });
-      await _submitPunchIn(isAuto: true);
+      final bool hasExistingSessionToday = _attendanceDocId != null &&
+          _rawActivities.any((a) => a is Map && a['type'] == 'session');
+      await _submitPunchIn(isAuto: hasExistingSessionToday);
     } else {
       // User cancelled camera without taking photo: allow re-trigger
       _autoPunchInFired = false;
@@ -1864,6 +1868,35 @@ class _ProfilePageState extends State<ProfilePage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.isLockedForAttendance) {
+      if (!_hasActiveSession || _isProcessingPunch || _isTransitioningToCompleted) {
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, result) {
+            if (didPop) return;
+            ScaffoldMessenger.of(context).clearSnackBars();
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Please punch in attendance to start your work.'),
+                backgroundColor: Colors.black87,
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          },
+          child: _buildLockedAttendanceOnlyScaffold(),
+        );
+      }
+
+      return AttendanceCompletedPage(
+        employeeName: _employeeName ?? 'Team Member',
+        employeeRole: _employeeRole ?? '',
+        branchName: _loginBranchName ?? _branchName ?? 'Branch',
+        punchInTime: DateTime.now(),
+        attendanceId: _attendanceDocId,
+        needsStartWork: _workStatus == 'not_started',
+      );
+    }
+
     return PopScope(
       canPop: !widget.isLockedForAttendance || _hasActiveSession,
       onPopInvokedWithResult: (didPop, result) {
@@ -1878,22 +1911,22 @@ class _ProfilePageState extends State<ProfilePage> {
         );
       },
       child: Scaffold(
-        backgroundColor: const Color(0xFFF8F9FA),
+        backgroundColor: AttendanceFlowTheme.bgTop,
         appBar: AppBar(
           automaticallyImplyLeading: !widget.isLockedForAttendance,
-          title: const Text(
-            'Profile',
-            style: TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.bold,
-              fontSize: 17,
-            ),
-          ),
+          title: const IFoodzBrandTitle(fontSize: 22),
           centerTitle: true,
-          backgroundColor: const Color(0xFF5B36AC),
+          backgroundColor: AttendanceFlowTheme.bgTop,
           foregroundColor: Colors.white,
           elevation: 0,
-          toolbarHeight: 46,
+          toolbarHeight: 48,
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(1),
+            child: Container(
+              height: 1,
+              color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.2),
+            ),
+          ),
           actions: [
             if (widget.isLockedForAttendance && _hasActiveSession)
               TextButton.icon(
@@ -1920,88 +1953,101 @@ class _ProfilePageState extends State<ProfilePage> {
                 await _checkGeofence();
               },
             ),
+            IconButton(
+              icon: const Icon(Icons.settings_rounded, color: Colors.white),
+              tooltip: 'Settings',
+              onPressed: _showRoleSettingsBottomSheet,
+            ),
           ],
         ),
-        body: Column(
-          children: [
-            if (widget.isLockedForAttendance && !_hasActiveSession)
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                color: const Color(0xFFFEF3C7),
-                child: const Row(
-                  children: [
-                    Icon(Icons.lock_clock_rounded, color: Color(0xFFD97706), size: 20),
-                    SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Attendance required: Please punch in to access Home, Review, and Chat.',
-                        style: TextStyle(
-                          color: Color(0xFF92400E),
-                          fontWeight: FontWeight.w600,
-                          fontSize: 12.5,
+        body: Container(
+          width: double.infinity,
+          height: double.infinity,
+          decoration: AttendanceFlowTheme.pageGradient,
+          child: Column(
+            children: [
+              if (widget.isLockedForAttendance && !_hasActiveSession)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  color: const Color(0xFFFEF3C7),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.lock_clock_rounded, color: Color(0xFFD97706), size: 20),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Attendance required: Please punch in to access Home, Review, and Chat.',
+                          style: TextStyle(
+                            color: Color(0xFF92400E),
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              Expanded(
+                child: SizedBox(
+                  width: double.infinity,
+                  height: double.infinity,
+                  child: AnimatedCrossFade(
+                    duration: const Duration(milliseconds: 250),
+                    crossFadeState: _profileLoading
+                        ? CrossFadeState.showFirst
+                        : CrossFadeState.showSecond,
+                    firstChild: const Center(
+                      child: CircularProgressIndicator(
+                        color: AttendanceFlowTheme.pinkGlow,
+                      ),
+                    ),
+                    secondChild: RefreshIndicator(
+                      color: AttendanceFlowTheme.pinkGlow,
+                      onRefresh: () async {
+                        await _fetchEmployeeProfile();
+                        await _fetchAttendance();
+                        await _fetchDailyTasks();
+                        await _fetchReportCard();
+                        _autoPunchInFired = false;
+                        await _checkGeofence();
+                      },
+                      child: SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        child: Column(
+                          children: [
+                            // 1. Purple Header with Profile Photo, Greeting, Name, Role/Branch
+                            _buildPurpleTopHeader(),
+
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+                              child: Column(
+                                children: [
+                                  // 1. Live Performance Score Card with Gauge & Mini Stats
+                                  _buildLivePerformanceCard(),
+                                  const SizedBox(height: 14),
+
+                                  // 2. 3x2 Square Grid
+                                  _buildSquareGrid(),
+                                  const SizedBox(height: 14),
+
+                                  // 3. Punch Out, Auto/Manual Status, Selfie Alert, Logout
+                                  _buildPunchAndLogoutSection(),
+
+                                  // 6. Routine Tasks (if any)
+                                  _buildRoutineTasksSection(),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                  ],
-                ),
-              ),
-            Expanded(
-              child: SizedBox(
-                width: double.infinity,
-                height: double.infinity,
-                child: AnimatedCrossFade(
-                  duration: const Duration(milliseconds: 250),
-                  crossFadeState: _profileLoading
-                      ? CrossFadeState.showFirst
-                      : CrossFadeState.showSecond,
-                  firstChild: const Center(
-                    child: CircularProgressIndicator(color: Color(0xFF5B36AC)),
-                  ),
-                  secondChild: RefreshIndicator(
-                    onRefresh: () async {
-                      await _fetchEmployeeProfile();
-                      await _fetchAttendance();
-                      await _fetchDailyTasks();
-                      await _fetchReportCard();
-                      _autoPunchInFired = false;
-                      await _checkGeofence();
-                    },
-                    child: SingleChildScrollView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      child: Column(
-                        children: [
-                          // 1. Purple Header with Profile Photo, Greeting, Name, Role/Branch
-                          _buildPurpleTopHeader(),
-
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 32),
-                            child: Column(
-                              children: [
-                                // 1. Live Performance Score Card with Gauge & Mini Stats
-                                _buildLivePerformanceCard(),
-                                const SizedBox(height: 14),
-
-                                // 2. 3x2 Square Grid
-                                _buildSquareGrid(),
-                                const SizedBox(height: 14),
-
-                                // 3. Punch Out, Auto/Manual Status, Selfie Alert, Logout
-                                _buildPunchAndLogoutSection(),
-
-                                // 6. Routine Tasks (if any)
-                                _buildRoutineTasksSection(),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -2013,12 +2059,36 @@ class _ProfilePageState extends State<ProfilePage> {
     final seconds = _formatTwoDigits(_workDuration.inSeconds % 60);
 
     return Container(
-      width: double.infinity,
-      decoration: const BoxDecoration(
-        color: Color(0xFF5B36AC),
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(18)),
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 2),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [
+            Color(0xFF6A118E),
+            Color(0xFFD90479),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.62),
+          width: 1.4,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.42),
+            blurRadius: 16,
+            offset: const Offset(0, 7),
+          ),
+          BoxShadow(
+            color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.42),
+            blurRadius: 18,
+            spreadRadius: 1,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
-      padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -2142,10 +2212,10 @@ class _ProfilePageState extends State<ProfilePage> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.32),
+              color: Colors.black.withValues(alpha: 0.34),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: Colors.white.withValues(alpha: 0.22),
+                color: Colors.white.withValues(alpha: 0.55),
                 width: 1.2,
               ),
             ),
@@ -2237,12 +2307,21 @@ class _ProfilePageState extends State<ProfilePage> {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFF1F5F9)),
+        gradient: const LinearGradient(
+          colors: [Color(0xFFE6DAFA), Color(0xFFD3C0F2)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFC0A5EE), width: 1.2),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
+            color: Colors.black.withValues(alpha: 0.32),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
+          ),
+          BoxShadow(
+            color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.14),
             blurRadius: 10,
             offset: const Offset(0, 2),
           ),
@@ -2487,7 +2566,20 @@ class _ProfilePageState extends State<ProfilePage> {
                           branchName: _loginBranchName ?? _branchName ?? 'Branch',
                           employeePhotoUrl: _employeePhotoUrl,
                           dutyCompletePhotoUrl: _dutyCompletePhotoUrl,
-                          completedTasks: _dailyTasks.where((t) => t['completed'] == true || t['status'] == 'completed').toList(),
+                          completedTasks: _dailyTasks
+                              .where(
+                                (t) =>
+                                    (t['frequency']?.toString() ?? '')
+                                            .toLowerCase()
+                                            .trim() !=
+                                        'random' &&
+                                    (t['completed'] == true ||
+                                        t['status'] == 'completed' ||
+                                        t['status'] == 'yes' ||
+                                        t['status'] == 'no' ||
+                                        t['status'] == 'no_complaint'),
+                              )
+                              .toList(),
                           onDutyEnded: () async {
                             setState(() {
                               _workStatus = 'completed';
@@ -2602,7 +2694,7 @@ class _ProfilePageState extends State<ProfilePage> {
     required VoidCallback onTap,
   }) {
     return Material(
-      color: Colors.white,
+      color: Colors.transparent,
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         onTap: onTap,
@@ -2610,11 +2702,21 @@ class _ProfilePageState extends State<ProfilePage> {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
           decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFFE6DAFA), Color(0xFFD3C0F2)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFFF1F5F9)),
+            border: Border.all(color: const Color(0xFFC0A5EE), width: 1.2),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.02),
+                color: Colors.black.withValues(alpha: 0.30),
+                blurRadius: 12,
+                offset: const Offset(0, 5),
+              ),
+              BoxShadow(
+                color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.12),
                 blurRadius: 8,
                 offset: const Offset(0, 2),
               ),
@@ -2629,6 +2731,13 @@ class _ProfilePageState extends State<ProfilePage> {
                 decoration: BoxDecoration(
                   color: iconBgColor,
                   borderRadius: BorderRadius.circular(12),
+                  boxShadow: [
+                    BoxShadow(
+                      color: iconBgColor.withValues(alpha: 0.35),
+                      blurRadius: 8,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
                 ),
                 child: Icon(
                   icon,
@@ -2641,8 +2750,8 @@ class _ProfilePageState extends State<ProfilePage> {
                 label,
                 style: const TextStyle(
                   fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF1E293B),
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF210A3A),
                 ),
                 textAlign: TextAlign.center,
                 maxLines: 1,
@@ -2961,6 +3070,432 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
+  void _showRoleSettingsBottomSheet() {
+    final normalizedRole = (_employeeRole ?? '')
+        .trim()
+        .replaceAll(' ', '')
+        .replaceAll('_', '')
+        .toLowerCase();
+    final isAccountant =
+        normalizedRole == 'account' || normalizedRole == 'accountant';
+    const gridRoles = {
+      'chef',
+      'kitchen',
+      'supervisor',
+      'manager',
+      'driver',
+      'storekeeper',
+      'factory',
+    };
+    final showGridLayout = gridRoles.contains(normalizedRole);
+    final roleLabel = formatRoleLabel(_employeeRole);
+    final branchLabel = (_loginBranchName ?? _branchName ?? '').trim();
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return Container(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFF2B0D49), Color(0xFF160728)],
+            ),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            border: Border(
+              top: BorderSide(
+                color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.45),
+                width: 1.2,
+              ),
+            ),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.28),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(9),
+                      decoration: BoxDecoration(
+                        color: AttendanceFlowTheme.magenta.withValues(alpha: 0.24),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.settings_rounded,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Text(
+                        'Settings',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF59E0B).withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: const Color(0xFFF59E0B).withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: Text(
+                        roleLabel.toUpperCase(),
+                        style: const TextStyle(
+                          color: Color(0xFFFBBF24),
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                if (showGridLayout) ...[
+                  Text(
+                    'GRID LAYOUT',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white.withValues(alpha: 0.55),
+                      letterSpacing: 1.0,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ValueListenableBuilder<int>(
+                    valueListenable: AppGridSettings.columnCount,
+                    builder: (context, colCount, _) {
+                      final is3Col = colCount == 3;
+                      return Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF230B38),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.35),
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.28),
+                              blurRadius: 10,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: GestureDetector(
+                                onTap: () => AppGridSettings.setColumnCount(2),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 200),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: !is3Col
+                                        ? AttendanceFlowTheme.magenta
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(10),
+                                    boxShadow: !is3Col
+                                        ? [
+                                            BoxShadow(
+                                              color: AttendanceFlowTheme.pinkGlow
+                                                  .withValues(alpha: 0.3),
+                                              blurRadius: 6,
+                                              offset: const Offset(0, 2),
+                                            ),
+                                          ]
+                                        : null,
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        Icons.view_column_rounded,
+                                        size: 16,
+                                        color: !is3Col
+                                            ? Colors.white
+                                            : Colors.white.withValues(alpha: 0.62),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          '2 Grid (Default)',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: !is3Col
+                                                ? FontWeight.w800
+                                                : FontWeight.w500,
+                                            color: !is3Col
+                                                ? Colors.white
+                                                : Colors.white.withValues(alpha: 0.62),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: GestureDetector(
+                                onTap: () => AppGridSettings.setColumnCount(3),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 200),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: is3Col
+                                        ? AttendanceFlowTheme.magenta
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(10),
+                                    boxShadow: is3Col
+                                        ? [
+                                            BoxShadow(
+                                              color: AttendanceFlowTheme.pinkGlow
+                                                  .withValues(alpha: 0.3),
+                                              blurRadius: 6,
+                                              offset: const Offset(0, 2),
+                                            ),
+                                          ]
+                                        : null,
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        Icons.grid_view_rounded,
+                                        size: 16,
+                                        color: is3Col
+                                            ? Colors.white
+                                            : Colors.white.withValues(alpha: 0.62),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        '3 Grid',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: is3Col
+                                              ? FontWeight.w800
+                                              : FontWeight.w500,
+                                          color: is3Col
+                                              ? Colors.white
+                                              : Colors.white.withValues(alpha: 0.62),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 14),
+                ],
+                if (isAccountant) ...[
+                  Text(
+                    'ACCOUNTANT TOOLS',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white.withValues(alpha: 0.55),
+                      letterSpacing: 1.0,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF230B38),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: ListTile(
+                      leading: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: AttendanceFlowTheme.magenta.withValues(alpha: 0.22),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(
+                          Icons.print_rounded,
+                          color: Color(0xFFF472B6),
+                          size: 20,
+                        ),
+                      ),
+                      title: const Text(
+                        'Printer Settings',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14.5,
+                        ),
+                      ),
+                      subtitle: Text(
+                        'Bluetooth & Wi-Fi receipt printer',
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.65),
+                          fontSize: 12,
+                        ),
+                      ),
+                      trailing: Icon(
+                        Icons.chevron_right_rounded,
+                        color: Colors.white.withValues(alpha: 0.7),
+                      ),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                const AccountantPrinterSettingsPage(),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+                Container(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF230B38),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.14),
+                    ),
+                  ),
+                  child: ListTile(
+                    leading: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0284C7).withValues(alpha: 0.22),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(
+                        Icons.badge_outlined,
+                        color: Color(0xFF38BDF8),
+                        size: 20,
+                      ),
+                    ),
+                    title: const Text(
+                      'Account & Role Details',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14.5,
+                      ),
+                    ),
+                    subtitle: Text(
+                      branchLabel.isNotEmpty
+                          ? '$roleLabel • $branchLabel'
+                          : roleLabel,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.65),
+                        fontSize: 12,
+                      ),
+                    ),
+                    trailing: Icon(
+                      Icons.chevron_right_rounded,
+                      color: Colors.white.withValues(alpha: 0.7),
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _showProfileDetailsModal();
+                    },
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFF2E43).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: const Color(0xFFFF2E43).withValues(alpha: 0.42),
+                    ),
+                  ),
+                  child: ListTile(
+                    leading: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFF2E43).withValues(alpha: 0.22),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(
+                        Icons.logout_rounded,
+                        color: Color(0xFFFF6B7A),
+                        size: 20,
+                      ),
+                    ),
+                    title: const Text(
+                      'Logout',
+                      style: TextStyle(
+                        color: Color(0xFFFF8A98),
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    trailing: const Icon(
+                      Icons.chevron_right_rounded,
+                      color: Color(0xFFFF8A98),
+                      size: 20,
+                    ),
+                    onTap: (_isLoggingOut || _isProcessingPunch)
+                        ? null
+                        : () {
+                            Navigator.pop(ctx);
+                            _confirmLogout();
+                          },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   void _showProfileDetailsModal() {
     showModalBottomSheet(
       context: context,
@@ -2970,7 +3505,11 @@ class _ProfilePageState extends State<ProfilePage> {
         return Container(
           padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
           decoration: const BoxDecoration(
-            color: Colors.white,
+            gradient: LinearGradient(
+              colors: [Color(0xFFE6DAFA), Color(0xFFD3C0F2)],
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+            ),
             borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
           ),
           child: Column(
@@ -3090,10 +3629,10 @@ class _ProfilePageState extends State<ProfilePage> {
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: const Color(0xFFF1F5F9),
+              color: const Color(0xFFD0BEF2),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Icon(icon, size: 18, color: const Color(0xFF64748B)),
+            child: Icon(icon, size: 18, color: const Color(0xFF3E196B)),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -3102,11 +3641,11 @@ class _ProfilePageState extends State<ProfilePage> {
               children: [
                 Text(
                   label,
-                  style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8), fontWeight: FontWeight.w600),
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF5B4378), fontWeight: FontWeight.w600),
                 ),
                 Text(
                   value,
-                  style: const TextStyle(fontSize: 14, color: Color(0xFF1E293B), fontWeight: FontWeight.w700),
+                  style: const TextStyle(fontSize: 14, color: Color(0xFF210A3A), fontWeight: FontWeight.w700),
                 ),
               ],
             ),
@@ -3454,20 +3993,6 @@ class _ProfilePageState extends State<ProfilePage> {
     return _isTaskYes(task) || _isTaskNo(task) || _isTaskNoComplaint(task);
   }
 
-  String _getYesButtonText(Map<String, dynamic> task) {
-    final customYes = task['yesText']?.toString().trim();
-    if (customYes != null && customYes.isNotEmpty) {
-      return customYes.contains('✓') ? customYes : '$customYes ✓';
-    }
-    final title = task['title']?.toString() ?? '';
-    final desc = task['description']?.toString() ?? '';
-    final lower = '$title $desc'.toLowerCase();
-    if (lower.contains('தயாரா') || lower.contains('ready')) {
-      return "Yes, I'm Ready ✓";
-    }
-    return 'Yes ✓';
-  }
-
   Widget _buildTaskIconWidget(Map<String, dynamic> task) {
     final title = task['title']?.toString() ?? '';
     final desc = task['description']?.toString() ?? '';
@@ -3552,12 +4077,17 @@ class _ProfilePageState extends State<ProfilePage> {
     }
 
     return Container(
-      width: 44,
-      height: 44,
+      width: 34,
+      height: 34,
+      decoration: BoxDecoration(
+        color: const Color(0xFFDFD0FA),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: const Color(0xFFC0A5EE)),
+      ),
       alignment: Alignment.center,
       child: Text(
         emoji,
-        style: const TextStyle(fontSize: 32),
+        style: const TextStyle(fontSize: 18),
       ),
     );
   }
@@ -3615,7 +4145,14 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Widget _buildRoutineTasksSection() {
-    final routineTasks = _dailyTasks.where((t) => _isRoutineTask(t)).toList();
+    final routineTasks = _dailyTasks
+        .where(
+          (t) =>
+              _isRoutineTask(t) &&
+              (t['frequency']?.toString() ?? '').toLowerCase().trim() !=
+                  'random',
+        )
+        .toList();
     if (routineTasks.isEmpty) return const SizedBox.shrink();
 
     return Padding(
@@ -3625,38 +4162,50 @@ class _ProfilePageState extends State<ProfilePage> {
         children: [
           Row(
             children: [
+              Container(
+                width: 4,
+                height: 16,
+                decoration: BoxDecoration(
+                  color: AttendanceFlowTheme.pinkGlow,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(width: 8),
               const Text(
                 'Routine',
                 style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.black87,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
                 ),
               ),
               const SizedBox(width: 8),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2.5),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFE8F5E9),
+                  color: AttendanceFlowTheme.magenta.withValues(alpha: 0.25),
                   borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.45),
+                  ),
                 ),
                 child: Text(
                   '${routineTasks.where((t) => _isTaskAnswered(t)).length}/${routineTasks.length}',
                   style: const TextStyle(
-                    color: Color(0xFF2E7D32),
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
+                    color: Color(0xFFFBCFE8),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           ListView.separated(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             itemCount: routineTasks.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 12),
+            separatorBuilder: (_, __) => const SizedBox(height: 8),
             itemBuilder: (context, index) {
               final task = routineTasks[index];
               final taskId = task['id']?.toString() ?? '';
@@ -3671,195 +4220,136 @@ class _ProfilePageState extends State<ProfilePage> {
                   title.contains('புகார்') ||
                   desc.toLowerCase().contains('complaint') ||
                   desc.contains('புகார்');
-              final yesButtonText = _getYesButtonText(task);
+              final customYes = task['yesText']?.toString().trim();
+              final yesButtonText =
+                  (customYes != null && customYes.isNotEmpty && customYes.length <= 8)
+                      ? customYes
+                      : 'Yes';
+
+              final List<Color> cardColors = isYes
+                  ? const [Color(0xFFD9F3E6), Color(0xFFC6EAD9)]
+                  : (isNo
+                      ? const [Color(0xFFFBE0E4), Color(0xFFF6CCD3)]
+                      : (isNoComplaint
+                          ? const [Color(0xFFDCEBF9), Color(0xFFCBE0F5)]
+                          : const [Color(0xFFE6DAFA), Color(0xFFD3C0F2)]));
+
+              final Color borderColor = isYes
+                  ? const Color(0xFF6EE7B7)
+                  : (isNo
+                      ? const Color(0xFFFDA4AF)
+                      : (isNoComplaint
+                          ? const Color(0xFF7DD3FC)
+                          : const Color(0xFFC0A5EE)));
 
               return AnimatedContainer(
                 duration: const Duration(milliseconds: 200),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
                 decoration: BoxDecoration(
-                  color: isYes
-                      ? const Color(0xFFF0FDF4)
-                      : (isNo
-                          ? const Color(0xFFFEF2F2)
-                          : (isNoComplaint ? const Color(0xFFF0F9FF) : Colors.white)),
+                  gradient: LinearGradient(
+                    colors: cardColors,
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
                   borderRadius: BorderRadius.circular(14),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.03),
-                      blurRadius: 8,
+                      color: Colors.black.withValues(alpha: 0.28),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
+                    ),
+                    BoxShadow(
+                      color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.12),
+                      blurRadius: 6,
                       offset: const Offset(0, 2),
                     ),
                   ],
                   border: Border.all(
-                    color: isYes
-                        ? const Color(0xFF86EFAC)
-                        : (isNo
-                            ? const Color(0xFFFECACA)
-                            : (isNoComplaint ? const Color(0xFFBAE6FD) : Colors.grey[200]!)),
-                    width: isAnswered ? 1.5 : 1,
+                    color: borderColor,
+                    width: isAnswered ? 1.5 : 1.1,
                   ),
                 ),
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     _buildTaskIconWidget(task),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 9),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
                             title,
                             style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.bold,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
                               color: isYes
                                   ? const Color(0xFF15803D)
-                                  : (isNo ? const Color(0xFF991B1B) : const Color(0xFF1E293B)),
+                                  : (isNo
+                                      ? const Color(0xFFB91C1C)
+                                      : const Color(0xFF210A3A)),
                               height: 1.25,
                             ),
                           ),
                           if (desc.isNotEmpty) ...[
-                            const SizedBox(height: 3),
+                            const SizedBox(height: 2),
                             Text(
                               desc,
                               style: const TextStyle(
-                                fontSize: 13,
-                                color: Color(0xFF64748B),
+                                fontSize: 11.5,
+                                color: Color(0xFF5B4378),
                                 height: 1.25,
                               ),
                             ),
                           ],
-                          const SizedBox(height: 10),
-                          SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            physics: const BouncingScrollPhysics(),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Material(
-                                  color: Colors.transparent,
-                                  child: InkWell(
-                                    onTap: isToggling ? null : () => _handleTaskAction(task, 'yes'),
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: AnimatedContainer(
-                                      duration: const Duration(milliseconds: 180),
-                                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-                                      decoration: BoxDecoration(
-                                        color: isNo
-                                            ? const Color(0xFFDCFCE7)
-                                            : const Color(0xFF00C853),
-                                        borderRadius: BorderRadius.circular(8),
-                                        border: isNo
-                                            ? Border.all(color: const Color(0xFF86EFAC), width: 1)
-                                            : null,
-                                        boxShadow: !isNo
-                                            ? [
-                                                BoxShadow(
-                                                  color: const Color(0xFF00C853).withValues(alpha: 0.25),
-                                                  blurRadius: 4,
-                                                  offset: const Offset(0, 2),
-                                                )
-                                              ]
-                                            : null,
-                                      ),
-                                      alignment: Alignment.center,
-                                      child: isToggling && isYes
-                                          ? const SizedBox(
-                                              width: 14,
-                                              height: 14,
-                                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                            )
-                                          : Text(
-                                              yesButtonText,
-                                              maxLines: 1,
-                                              softWrap: false,
-                                              style: TextStyle(
-                                                color: isNo ? const Color(0xFF15803D) : Colors.white,
-                                                fontWeight: FontWeight.bold,
-                                                fontSize: 13,
-                                              ),
-                                            ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Material(
-                                  color: Colors.transparent,
-                                  child: InkWell(
-                                    onTap: isToggling ? null : () => _handleTaskAction(task, 'no'),
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: AnimatedContainer(
-                                      duration: const Duration(milliseconds: 180),
-                                      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 7),
-                                      decoration: BoxDecoration(
-                                        color: isNo ? const Color(0xFFDC2626) : const Color(0xFFFEE2E2),
-                                        borderRadius: BorderRadius.circular(8),
-                                        border: isNo ? null : Border.all(color: const Color(0xFFFECACA), width: 1),
-                                        boxShadow: isNo
-                                            ? [
-                                                BoxShadow(
-                                                  color: const Color(0xFFDC2626).withValues(alpha: 0.25),
-                                                  blurRadius: 4,
-                                                  offset: const Offset(0, 2),
-                                                )
-                                              ]
-                                            : null,
-                                      ),
-                                      alignment: Alignment.center,
-                                      child: isToggling && isNo
-                                          ? const SizedBox(
-                                              width: 14,
-                                              height: 14,
-                                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                            )
-                                          : Text(
-                                              'No',
-                                              maxLines: 1,
-                                              softWrap: false,
-                                              style: TextStyle(
-                                                color: isNo ? Colors.white : const Color(0xFFDC2626),
-                                                fontWeight: FontWeight.bold,
-                                                fontSize: 13,
-                                              ),
-                                            ),
-                                    ),
-                                  ),
-                                ),
-                                if (hasComplaintOption) ...[
-                                  const SizedBox(width: 8),
-                                  Material(
-                                    color: Colors.transparent,
-                                    child: InkWell(
-                                      onTap: isToggling ? null : () => _handleTaskAction(task, 'no_complaint'),
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: AnimatedContainer(
-                                        duration: const Duration(milliseconds: 180),
-                                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                                        decoration: BoxDecoration(
-                                          color: isNoComplaint ? const Color(0xFF0284C7) : const Color(0xFFE0F2FE),
-                                          borderRadius: BorderRadius.circular(8),
-                                          border: isNoComplaint ? null : Border.all(color: const Color(0xFFBAE6FD), width: 0.8),
-                                        ),
-                                        child: Text(
-                                          'No Complaint',
-                                          maxLines: 1,
-                                          softWrap: false,
-                                          style: TextStyle(
-                                            color: isNoComplaint ? Colors.white : const Color(0xFF0284C7),
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 12,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
                         ],
                       ),
+                    ),
+                    const SizedBox(width: 8),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildProfileTaskPill(
+                          label: yesButtonText,
+                          selected: isYes,
+                          muted: isNo,
+                          loading: isToggling && isYes,
+                          activeBg: const Color(0xFF16A34A),
+                          mutedBg: const Color(0xFFDCFCE7),
+                          mutedFg: const Color(0xFF15803D),
+                          mutedBorder: const Color(0xFF86EFAC),
+                          onTap: isToggling ? null : () => _handleTaskAction(task, 'yes'),
+                        ),
+                        const SizedBox(width: 5),
+                        _buildProfileTaskPill(
+                          label: 'No',
+                          selected: isNo,
+                          muted: !isNo,
+                          loading: isToggling && isNo,
+                          activeBg: const Color(0xFFDC2626),
+                          mutedBg: const Color(0xFFFEE2E2),
+                          mutedFg: const Color(0xFFDC2626),
+                          mutedBorder: const Color(0xFFFECACA),
+                          onTap: isToggling ? null : () => _handleTaskAction(task, 'no'),
+                        ),
+                        if (hasComplaintOption) ...[
+                          const SizedBox(width: 5),
+                          _buildProfileTaskPill(
+                            label: 'None',
+                            selected: isNoComplaint,
+                            muted: !isNoComplaint,
+                            loading: isToggling && isNoComplaint,
+                            activeBg: const Color(0xFF0284C7),
+                            mutedBg: const Color(0xFFE0F2FE),
+                            mutedFg: const Color(0xFF0284C7),
+                            mutedBorder: const Color(0xFFBAE6FD),
+                            onTap: isToggling
+                                ? null
+                                : () => _handleTaskAction(task, 'no_complaint'),
+                          ),
+                        ],
+                      ],
                     ),
                   ],
                 ),
@@ -3869,6 +4359,491 @@ class _ProfilePageState extends State<ProfilePage> {
         ],
       ),
     );
+  }
+
+  Widget _buildProfileTaskPill({
+    required String label,
+    required bool selected,
+    required bool muted,
+    required bool loading,
+    required Color activeBg,
+    required Color mutedBg,
+    required Color mutedFg,
+    required Color mutedBorder,
+    required VoidCallback? onTap,
+  }) {
+    final bool fillSolid = !muted || selected;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          height: 28,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: fillSolid ? activeBg : mutedBg,
+            borderRadius: BorderRadius.circular(8),
+            border: fillSolid ? null : Border.all(color: mutedBorder, width: 1),
+          ),
+          child: Center(
+            child: loading
+                ? const SizedBox(
+                    width: 11,
+                    height: 11,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : Text(
+                    label,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(
+                      color: fillSolid ? Colors.white : mutedFg,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 11.5,
+                    ),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLockedAttendanceOnlyScaffold() {
+    final now = DateTime.now();
+    final dateTimeStr = DateFormat('EEE, dd MMM yyyy, hh:mm a').format(now);
+    final branchLabel = (_loginBranchName != null && _loginBranchName!.isNotEmpty)
+        ? _loginBranchName!
+        : ((_branchName != null && _branchName!.isNotEmpty)
+            ? _branchName!
+            : 'Branch Location');
+    final hasPhoto = _capturedPunchInPhoto != null;
+
+    return Scaffold(
+      body: Container(
+        width: double.infinity,
+        height: double.infinity,
+        decoration: AttendanceFlowTheme.pageGradient,
+        child: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
+            child: Column(
+              children: [
+                // Top Brand Row
+                Row(
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.refresh_rounded, color: Colors.white70),
+                      tooltip: 'Refresh',
+                      onPressed: () async {
+                        await _fetchEmployeeProfile();
+                        await _fetchAttendance();
+                        await _checkGeofence();
+                      },
+                    ),
+                    const Expanded(
+                      child: Column(
+                        children: [
+                          IFoodzBrandTitle(),
+                          Text(
+                            'Employee Work App',
+                            style: TextStyle(
+                              color: Colors.white70,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      icon: _isLoggingOut
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                color: Colors.white,
+                                strokeWidth: 2,
+                              ),
+                            )
+                          : const Icon(Icons.logout_rounded, color: Colors.white70),
+                      tooltip: 'Logout',
+                      onPressed: (_isLoggingOut || _isProcessingPunch)
+                          ? null
+                          : _confirmLogout,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+
+                // Attendance Header Banner
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.55),
+                      width: 1.2,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(
+                          Icons.event_available_rounded,
+                          color: Colors.white,
+                          size: 24,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      const Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Attendance',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          Text(
+                            'Punch In to Start Your Work',
+                            style: TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                // Selfie Preview Frame with Corner Reticle Brackets
+                GestureDetector(
+                  onTap: _isProcessingPunch ? null : _capturePhoto,
+                  child: Container(
+                    width: 215,
+                    height: 215,
+                    decoration: BoxDecoration(
+                      color: AttendanceFlowTheme.cardDark,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: hasPhoto
+                            ? AttendanceFlowTheme.emerald
+                            : AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.65),
+                        width: 2,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: (hasPhoto
+                                  ? AttendanceFlowTheme.emerald
+                                  : AttendanceFlowTheme.magenta)
+                              .withValues(alpha: 0.3),
+                          blurRadius: 18,
+                        ),
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(18),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (hasPhoto)
+                            Image.file(_capturedPunchInPhoto!, fit: BoxFit.cover)
+                          else if (_employeePhotoUrl != null &&
+                              _employeePhotoUrl!.isNotEmpty)
+                            ColorFiltered(
+                              colorFilter: ColorFilter.mode(
+                                Colors.black.withValues(alpha: 0.35),
+                                BlendMode.darken,
+                              ),
+                              child: Image.network(
+                                _employeePhotoUrl!,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => _lockedPhotoPlaceholder(),
+                              ),
+                            )
+                          else
+                            _lockedPhotoPlaceholder(),
+                          Positioned.fill(
+                            child: CustomPaint(
+                              painter: _ReticleCornerPainter(
+                                color: hasPhoto
+                                    ? AttendanceFlowTheme.emerald
+                                    : const Color(0xFF4ADE80),
+                              ),
+                            ),
+                          ),
+                          if (!hasPhoto)
+                            Align(
+                              alignment: Alignment.bottomCenter,
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                color: Colors.black.withValues(alpha: 0.55),
+                                child: const Text(
+                                  'Tap to capture face selfie',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // Circular Camera Button + Label
+                GestureDetector(
+                  onTap: _isProcessingPunch ? null : _capturePhoto,
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 56,
+                        height: 56,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: AttendanceFlowTheme.pinkGlow,
+                            width: 2.5,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: AttendanceFlowTheme.magenta.withValues(alpha: 0.45),
+                              blurRadius: 14,
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.camera_alt_rounded,
+                          color: AttendanceFlowTheme.bgMid,
+                          size: 26,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        hasPhoto ? 'Retake Selfie' : 'Take Selfie',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                // Location & Date/Time Info Card
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.45),
+                      width: 1.1,
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.location_on_rounded,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Location',
+                                  style: TextStyle(
+                                    color: Colors.white60,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  branchLabel,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(
+                            Icons.check_circle_rounded,
+                            color: AttendanceFlowTheme.emerald,
+                            size: 20,
+                          ),
+                        ],
+                      ),
+                      const Divider(height: 16, color: Colors.white24),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.access_time_filled_rounded,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Date & Time',
+                                  style: TextStyle(
+                                    color: Colors.white60,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  dateTimeStr,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                // Glowing PUNCH IN Button (manual punch-in after selfie)
+                GlowingPrimaryButton(
+                  label: _isProcessingPunch ? 'PUNCHING IN...' : 'PUNCH IN',
+                  icon: Icons.fingerprint_rounded,
+                  isLoading: _isProcessingPunch,
+                  enabled: hasPhoto,
+                  onPressed: hasPhoto ? () => _submitPunchIn(isAuto: false) : null,
+                ),
+                if (!hasPhoto) ...[
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Take a selfie above to enable Punch In',
+                    style: TextStyle(
+                      color: Colors.white60,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _lockedPhotoPlaceholder() {
+    return Container(
+      color: AttendanceFlowTheme.cardDark,
+      child: const Center(
+        child: Icon(
+          Icons.face_retouching_natural_rounded,
+          color: Colors.white54,
+          size: 72,
+        ),
+      ),
+    );
+  }
+}
+
+class _ReticleCornerPainter extends CustomPainter {
+  final Color color;
+
+  _ReticleCornerPainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 3.2
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+
+    const pad = 16.0;
+    const len = 22.0;
+
+    // Top-left
+    canvas.drawPath(
+      Path()
+        ..moveTo(pad, pad + len)
+        ..lineTo(pad, pad)
+        ..lineTo(pad + len, pad),
+      paint,
+    );
+    // Top-right
+    canvas.drawPath(
+      Path()
+        ..moveTo(size.width - pad - len, pad)
+        ..lineTo(size.width - pad, pad)
+        ..lineTo(size.width - pad, pad + len),
+      paint,
+    );
+    // Bottom-left
+    canvas.drawPath(
+      Path()
+        ..moveTo(pad, size.height - pad - len)
+        ..lineTo(pad, size.height - pad)
+        ..lineTo(pad + len, size.height - pad),
+      paint,
+    );
+    // Bottom-right
+    canvas.drawPath(
+      Path()
+        ..moveTo(size.width - pad - len, size.height - pad)
+        ..lineTo(size.width - pad, size.height - pad)
+        ..lineTo(size.width - pad, size.height - pad - len),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _ReticleCornerPainter oldDelegate) {
+    return oldDelegate.color != color;
   }
 }
 

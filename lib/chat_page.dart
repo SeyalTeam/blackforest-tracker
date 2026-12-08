@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 
 import 'api_service.dart';
+import 'attendance_flow_pages.dart';
 import 'home.dart';
 import 'kitchen_footer.dart';
 import 'review_list.dart';
@@ -31,6 +32,7 @@ class ChatPage extends StatefulWidget {
   final String footerMode;
   final bool isStoreKeeper;
   final String? branchId;
+  final String? userRole;
 
   const ChatPage({
     super.key,
@@ -44,12 +46,20 @@ class ChatPage extends StatefulWidget {
     this.footerMode = 'KITCHEN',
     this.isStoreKeeper = false,
     this.branchId,
+    this.userRole,
   });
 
   static final ValueNotifier<int> unreadChatNotifier = ValueNotifier<int>(0);
+  static final ValueNotifier<String?> latestUnreadMessageNotifier =
+      ValueNotifier<String?>(null);
 
-  static void setUnreadChatCount(int count) {
+  static void setUnreadChatCount(int count, {String? latestMessage}) {
     unreadChatNotifier.value = count;
+    if (count <= 0) {
+      latestUnreadMessageNotifier.value = null;
+    } else if (latestMessage != null && latestMessage.trim().isNotEmpty) {
+      latestUnreadMessageNotifier.value = latestMessage.trim();
+    }
   }
 
   static Future<int> checkUnreadChatCount() async {
@@ -62,7 +72,8 @@ class ChatPage extends StatefulWidget {
           '/api/message-receipts',
           queryParameters: {
             'limit': '500',
-            'depth': '0',
+            'depth': '1',
+            'sort': '-createdAt',
             'where[recipientAudience][equals]': 'staff',
             'where[status][not_equals]': 'read',
           },
@@ -72,9 +83,39 @@ class ChatPage extends StatefulWidget {
 
       if (receiptsRes.statusCode == 200) {
         final data = _decodeResponse(receiptsRes);
-        final count =
-            data?['totalDocs'] as int? ?? (data?['docs'] as List?)?.length ?? 0;
-        setUnreadChatCount(count);
+        final docs = (data?['docs'] as List?) ?? const [];
+        final count = data?['totalDocs'] as int? ?? docs.length;
+
+        String? latestText;
+        String? fallbackMessageId;
+        for (final rawDoc in docs) {
+          if (rawDoc is! Map<String, dynamic>) continue;
+          final rawMsg = rawDoc['message'];
+          if (rawMsg is Map<String, dynamic>) {
+            final text = _stringValue(rawMsg['text']);
+            if (text != null && text.isNotEmpty) {
+              latestText = text;
+              break;
+            }
+          } else {
+            fallbackMessageId ??= _relationshipId(rawMsg);
+          }
+        }
+
+        if (count > 0 && latestText == null && fallbackMessageId != null) {
+          try {
+            final msgRes = await http.get(
+              _apiUri('/api/messages/$fallbackMessageId', queryParameters: {'depth': '0'}),
+              headers: _authHeaders(token),
+            );
+            if (msgRes.statusCode == 200) {
+              final msgJson = _decodeResponse(msgRes);
+              latestText = _stringValue(msgJson?['text']);
+            }
+          } catch (_) {}
+        }
+
+        setUnreadChatCount(count, latestMessage: latestText);
         return count;
       }
     } catch (e) {
@@ -104,6 +145,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _conversationLoadInFlight = false;
   String _draftText = '';
   String? _loadError;
+  String _cachedUserRole = '';
   AppLifecycleState _appLifecycleState = AppLifecycleState.resumed;
 
   @override
@@ -113,7 +155,26 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _messageController.addListener(_handleDraftChanged);
     _startPolling();
+    if ((widget.userRole ?? '').trim().isEmpty) {
+      unawaited(_loadCachedUserRole());
+    }
     _bootstrapConversation();
+  }
+
+  Future<void> _loadCachedUserRole() async {
+    final storedRole = await ApiService.storage.read(key: 'userRole');
+    if (!mounted || storedRole == null || storedRole.trim().isEmpty) return;
+    setState(() {
+      _cachedUserRole = storedRole.trim();
+    });
+  }
+
+  String get _effectiveUserRole {
+    final passed = (widget.userRole ?? '').trim();
+    if (passed.isNotEmpty) return passed;
+    final loaded = (_currentUser?.role ?? '').trim();
+    if (loaded.isNotEmpty) return loaded;
+    return _cachedUserRole;
   }
 
   @override
@@ -714,6 +775,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               chatBadgeCount: widget.chatBadgeCount,
               footerMode: 'STOCK',
               branchId: widget.branchId,
+              userRole: _effectiveUserRole,
             ),
           ),
         );
@@ -756,6 +818,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               chatBadgeCount: widget.chatBadgeCount,
               footerMode: 'KITCHEN',
               branchId: widget.branchId,
+              userRole: _effectiveUserRole,
             ),
           ),
         );
@@ -767,6 +830,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final effectiveRole = _effectiveUserRole;
+    final normalizedRole = effectiveRole
+        .replaceAll(' ', '')
+        .replaceAll('_', '')
+        .toLowerCase();
     Widget? bottomNav;
     if (widget.showKitchenFooter) {
       bottomNav = widget.footerMode == 'STOCK'
@@ -776,18 +844,32 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               stockBadgeCount: widget.stockBadgeCount,
               liveBadgeCount: widget.liveBadgeCount,
               reviewBadgeCount: widget.reviewBadgeCount,
+              chatBadgeCount: widget.chatBadgeCount,
+              isChef: normalizedRole == 'chef',
+              isDriver: normalizedRole == 'driver',
+              isManager: normalizedRole == 'manager',
+              userRole: effectiveRole,
             )
           : KitchenFooter(
               selectedTab: KitchenFooterTab.chat,
               onSelected: _handleKitchenFooterSelection,
               stockBadgeCount: widget.stockBadgeCount,
+              liveBadgeCount: widget.liveBadgeCount,
               reviewBadgeCount: widget.reviewBadgeCount,
-              isStoreKeeper: widget.isStoreKeeper,
+              chatBadgeCount: widget.chatBadgeCount,
+              isDriver: normalizedRole == 'driver',
+              isStoreKeeper:
+                  widget.isStoreKeeper || normalizedRole == 'storekeeper',
+              userRole: effectiveRole,
             );
     }
 
     final currentUser = _currentUser;
     final displayMessages = _displayMessages();
+    final assistantName = resolveRoleAvatarName(effectiveRole);
+    final assistantAvatar = resolveRoleAvatarAsset(effectiveRole);
+    final assistantInitials =
+        assistantName.length >= 2 ? assistantName.substring(0, 2).toUpperCase() : assistantName;
 
     return Scaffold(
       backgroundColor: _whatsAppWallpaperBase,
@@ -805,32 +887,39 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         title: Row(
           children: [
             const SizedBox(width: 8),
-            Container(
-              width: 40,
-              height: 40,
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                color: Color(0xFF128C7E),
-              ),
-              alignment: Alignment.center,
-              child: const Text(
-                'AD',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
+            Image.asset(
+              assistantAvatar,
+              width: 38,
+              height: 38,
+              fit: BoxFit.contain,
+              alignment: Alignment.bottomCenter,
+              errorBuilder: (_, __, ___) => Container(
+                width: 38,
+                height: 38,
+                decoration: const BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Color(0xFF128C7E),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  assistantInitials,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
                 ),
               ),
             ),
             const SizedBox(width: 12),
-            const Expanded(
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'Admin',
-                    style: TextStyle(
+                    assistantName,
+                    style: const TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w600,
                       color: Colors.white,
@@ -838,9 +927,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  SizedBox(height: 2),
-                  Text(
-                    'Management • Online',
+                  const SizedBox(height: 2),
+                  const Text(
+                    'Assistant • Online',
                     style: TextStyle(
                       fontSize: 12,
                       color: Color(0xFFD4EBE7),
@@ -960,6 +1049,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
 
     if (displayMessages.isEmpty) {
+      final assistantName = resolveRoleAvatarName(_effectiveUserRole);
       return Center(
         child: Container(
           margin: const EdgeInsets.all(24),
@@ -975,24 +1065,24 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               ),
             ],
           ),
-          child: const Column(
+          child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.chat_bubble_outline_rounded, size: 44, color: _whatsAppDarkGreen),
-              SizedBox(height: 10),
+              const Icon(Icons.chat_bubble_outline_rounded, size: 44, color: _whatsAppDarkGreen),
+              const SizedBox(height: 10),
               Text(
-                'Direct Admin Communication',
-                style: TextStyle(
+                'Ask $assistantName',
+                style: const TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
                   color: Color(0xFF1E293B),
                 ),
               ),
-              SizedBox(height: 6),
+              const SizedBox(height: 6),
               Text(
-                'Send a message to reach management directly.\nMessages will appear in real time.',
+                'Send a message to connect with $assistantName directly.\nMessages will appear in real time.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, color: Color(0xFF64748B), height: 1.4),
+                style: const TextStyle(fontSize: 13, color: Color(0xFF64748B), height: 1.4),
               ),
             ],
           ),
@@ -1074,9 +1164,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (!isOutgoing) ...[
-                      const Text(
-                        'Admin',
-                        style: TextStyle(
+                      Text(
+                        resolveRoleAvatarName(_effectiveUserRole),
+                        style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.bold,
                           color: _whatsAppDarkGreen,

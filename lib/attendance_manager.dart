@@ -382,23 +382,24 @@ class AttendanceManager {
         }
       }
 
+      bool hasSessionToday = false;
+      String? todayLatestPunchOutType;
+
       if (activeSession == null) {
-        // Find latest closed session punchOutType from today or previous doc
-        for (final doc in docs) {
-          final acts = (doc is Map ? doc['activities'] : null) as List?;
-          if (acts == null) continue;
-          for (int i = acts.length - 1; i >= 0; i--) {
-            final a = acts[i];
-            if (a is Map && a['type'] == 'session' && a['status'] == 'closed') {
-              latestPunchOutType = a['punchOutType']?.toString();
-              break;
+        // Only check today's sessions so yesterday's auto punch-out never triggers today's first punch-in.
+        for (int i = rawActivities.length - 1; i >= 0; i--) {
+          final a = rawActivities[i];
+          if (a is Map && a['type'] == 'session') {
+            hasSessionToday = true;
+            if (todayLatestPunchOutType == null && a['status'] == 'closed') {
+              todayLatestPunchOutType = a['punchOutType']?.toString();
             }
           }
-          if (latestPunchOutType != null) break;
         }
+        latestPunchOutType = todayLatestPunchOutType;
 
-        if (latestPunchOutType == null) {
-          latestPunchOutType = await _storage.read(key: 'lastPunchOutType');
+        if (!hasSessionToday) {
+          await _storage.delete(key: 'lastPunchOutType');
         }
       }
 
@@ -495,9 +496,11 @@ class AttendanceManager {
       // ── 6. AUTO PUNCH IN EVALUATION ───────────────────────────────────────
       else {
         _consecutiveOutsideTicks = 0;
-        // User rule: Auto punch-in only proceeds IF previous session ended via AUTO punch-out
-        // AND it's NOT the first punch of the day (docId != null)
-        final shouldAutoPunchIn = latestPunchOutType == 'auto' && docId != null;
+        // User rule: First attendance of the day MUST be manual with a selfie.
+        // Auto punch-in only proceeds IF today already has a session that ended via AUTO punch-out.
+        final shouldAutoPunchIn = docId != null &&
+            hasSessionToday &&
+            latestPunchOutType == 'auto';
 
         if (shouldAutoPunchIn && isInside) {
           _consecutiveInsideTicks++;
@@ -526,81 +529,39 @@ class AttendanceManager {
               'longitude': position.longitude,
             };
 
-            if (docId != null) {
-              final updatedActivities = List<dynamic>.from(rawActivities)..add(newActivity);
-              final patchUrl = '${ApiService.baseUrl}/attendance/$docId';
-              final patchRes = await http.patch(
-                Uri.parse(patchUrl),
-                headers: {
-                  'Authorization': 'Bearer $token',
-                  'Content-Type': 'application/json',
-                },
-                body: jsonEncode({'activities': updatedActivities}),
+            final updatedActivities = List<dynamic>.from(rawActivities)..add(newActivity);
+            final patchUrl = '${ApiService.baseUrl}/attendance/$docId';
+            final patchRes = await http.patch(
+              Uri.parse(patchUrl),
+              headers: {
+                'Authorization': 'Bearer $token',
+                'Content-Type': 'application/json',
+              },
+              body: jsonEncode({'activities': updatedActivities}),
+            );
+
+            if (patchRes.statusCode == 200) {
+              debugPrint('AttendanceManager: Auto punch-in SUCCESS (patched)!');
+              _lastActionTime = now;
+              await _storage.delete(key: 'lastPunchOutType');
+              unawaited(setPunchedInState(true, punchInTime: now.toIso8601String()));
+
+              await _showLocalNotification(
+                id: 992,
+                title: '⚡ Auto Punched In',
+                body: 'You arrived at the branch! Session started. Tap here to add your selfie.',
+                payload: 'auto_punch_in',
               );
 
-              if (patchRes.statusCode == 200) {
-                debugPrint('AttendanceManager: Auto punch-in SUCCESS (patched)!');
-                _lastActionTime = now;
-                await _storage.delete(key: 'lastPunchOutType');
-                unawaited(setPunchedInState(true, punchInTime: now.toIso8601String()));
-
-                await _showLocalNotification(
-                  id: 992,
-                  title: '⚡ Auto Punched In',
-                  body: 'You arrived at the branch! Session started. Tap here to add your selfie.',
-                  payload: 'auto_punch_in',
-                );
-
-                if (!isBackground) {
-                  instance._updateController.add({
-                    'type': 'auto_punch_in',
-                    'docId': docId,
-                    'timestamp': now.toIso8601String(),
-                  });
-                }
-              } else {
-                debugPrint('AttendanceManager: Auto punch-in PATCH failed (${patchRes.statusCode}): ${patchRes.body}');
+              if (!isBackground) {
+                instance._updateController.add({
+                  'type': 'auto_punch_in',
+                  'docId': docId,
+                  'timestamp': now.toIso8601String(),
+                });
               }
             } else {
-              // Create new today document
-              final postUrl = '${ApiService.baseUrl}/attendance';
-              final postRes = await http.post(
-                Uri.parse(postUrl),
-                headers: {
-                  'Authorization': 'Bearer $token',
-                  'Content-Type': 'application/json',
-                },
-                body: jsonEncode({
-                  'user': userId,
-                  'date': localMidnight.toUtc().toIso8601String(),
-                  'dateString': queryDateStr,
-                  'activities': [newActivity],
-                  if (geo.branchId != null) 'loginBranch': geo.branchId,
-                }),
-              );
-
-              if (postRes.statusCode == 200 || postRes.statusCode == 201) {
-                debugPrint('AttendanceManager: Auto punch-in SUCCESS (posted new doc)!');
-                _lastActionTime = now;
-                await _storage.delete(key: 'lastPunchOutType');
-                unawaited(setPunchedInState(true, punchInTime: now.toIso8601String()));
-
-                await _showLocalNotification(
-                  id: 992,
-                  title: '⚡ Auto Punched In',
-                  body: 'You arrived at the branch! Session started. Tap here to add your selfie.',
-                  payload: 'auto_punch_in',
-                );
-
-                if (!isBackground) {
-                  instance._updateController.add({
-                    'type': 'auto_punch_in',
-                    'timestamp': now.toIso8601String(),
-                  });
-                }
-              } else {
-                debugPrint('AttendanceManager: Auto punch-in POST failed (${postRes.statusCode}): ${postRes.body}');
-              }
+              debugPrint('AttendanceManager: Auto punch-in PATCH failed (${patchRes.statusCode}): ${patchRes.body}');
             }
           }
         } else {

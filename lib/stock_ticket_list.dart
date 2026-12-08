@@ -709,6 +709,9 @@ class _StockTicketListScreenState extends State<StockTicketListScreen> {
         reviewBadgeCount: _reviewCount,
         chatBadgeCount: _chatUnreadCount,
         isChef: _userRole == 'chef',
+        isDriver: _userRole == 'driver',
+        isManager: _userRole == 'manager',
+        userRole: _userRole,
       ),
     );
   }
@@ -743,6 +746,7 @@ class _StockTicketListScreenState extends State<StockTicketListScreen> {
               reviewBadgeCount: _reviewCount,
               chatBadgeCount: _chatUnreadCount,
               footerMode: 'STOCK',
+              userRole: _userRole,
             ),
           ),
         ).then((_) {
@@ -765,6 +769,7 @@ class _StockTicketListScreenState extends State<StockTicketListScreen> {
               reviewBadgeCount: _reviewCount,
               chatBadgeCount: _chatUnreadCount,
               footerMode: 'STOCK',
+              userRole: _userRole,
             ),
           ),
         ).then((_) {

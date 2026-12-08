@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'api_service.dart';
+import 'attendance_flow_pages.dart';
 import 'chef_cleaning_audit_dialog.dart';
 
 class DailyTasksPage extends StatefulWidget {
@@ -39,7 +40,13 @@ class _DailyTasksPageState extends State<DailyTasksPage> {
               _attendanceId = res['attendanceId'].toString();
             }
             _tasks = List<Map<String, dynamic>>.from(
-              (res['tasks'] as List).map((e) => Map<String, dynamic>.from(e as Map)),
+              (res['tasks'] as List)
+                  .map((e) => Map<String, dynamic>.from(e as Map))
+                  .where(
+                    (t) =>
+                        (t['frequency']?.toString() ?? '').toLowerCase().trim() !=
+                        'random',
+                  ),
             );
           });
         }
@@ -167,28 +174,19 @@ class _DailyTasksPageState extends State<DailyTasksPage> {
     }
 
     return Container(
-      width: 48,
-      height: 48,
+      width: 34,
+      height: 34,
+      decoration: BoxDecoration(
+        color: const Color(0xFFF3E8FF),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: const Color(0xFFE5D4FF)),
+      ),
       alignment: Alignment.center,
       child: Text(
         emoji,
-        style: const TextStyle(fontSize: 34),
+        style: const TextStyle(fontSize: 18),
       ),
     );
-  }
-
-  String _getYesButtonText(Map<String, dynamic> task) {
-    final customYes = task['yesText']?.toString().trim();
-    if (customYes != null && customYes.isNotEmpty) {
-      return customYes.contains('✓') ? customYes : '$customYes ✓';
-    }
-    final title = task['title']?.toString() ?? '';
-    final desc = task['description']?.toString() ?? '';
-    final lower = '$title $desc'.toLowerCase();
-    if (lower.contains('தயாரா') || lower.contains('ready')) {
-      return "Yes, I'm Ready ✓";
-    }
-    return 'Yes ✓';
   }
 
   Future<void> _handleTaskAction(Map<String, dynamic> task, String targetStatus) async {
@@ -568,13 +566,13 @@ class _DailyTasksPageState extends State<DailyTasksPage> {
                             Container(
                               padding: const EdgeInsets.all(14),
                               decoration: BoxDecoration(
-                                color: Colors.indigo.withValues(alpha: 0.08),
+                                color: AttendanceFlowTheme.magenta.withValues(alpha: 0.1),
                                 shape: BoxShape.circle,
                               ),
                               child: const Icon(
                                 Icons.add_a_photo_rounded,
                                 size: 36,
-                                color: Color(0xFF2E3192),
+                                color: AttendanceFlowTheme.magenta,
                               ),
                             ),
                             const SizedBox(height: 12),
@@ -598,7 +596,7 @@ class _DailyTasksPageState extends State<DailyTasksPage> {
                                 ElevatedButton.icon(
                                   onPressed: () => pickImage(ImageSource.camera),
                                   style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFF2E3192),
+                                    backgroundColor: AttendanceFlowTheme.magenta,
                                     foregroundColor: Colors.white,
                                     padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                                     shape: RoundedRectangleBorder(
@@ -790,496 +788,603 @@ class _DailyTasksPageState extends State<DailyTasksPage> {
     final todayFormatted = DateFormat('EEEE, d MMMM yyyy').format(DateTime.now());
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FA),
+      backgroundColor: AttendanceFlowTheme.bgTop,
       appBar: AppBar(
-        title: const Text(
-          'Work Tasks',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const IFoodzBrandTitle(fontSize: 21),
+            const SizedBox(width: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+              decoration: BoxDecoration(
+                color: AttendanceFlowTheme.magenta.withValues(alpha: 0.25),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.5),
+                ),
+              ),
+              child: const Text(
+                'My Tasks',
+                style: TextStyle(
+                  color: Color(0xFFFBCFE8),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
         ),
         centerTitle: false,
-        backgroundColor: Colors.white,
-        foregroundColor: Colors.black87,
-        elevation: 0.5,
+        backgroundColor: AttendanceFlowTheme.bgTop,
+        foregroundColor: Colors.white,
+        elevation: 0,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Container(
+            height: 1,
+            color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.2),
+          ),
+        ),
         actions: [
           IconButton(
             icon: _isLoading
                 ? const SizedBox(
                     width: 18,
                     height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AttendanceFlowTheme.pinkGlow,
+                    ),
                   )
-                : const Icon(Icons.refresh),
+                : const Icon(Icons.refresh_rounded),
             onPressed: _isLoading ? null : _fetchTasks,
             tooltip: 'Refresh tasks',
           ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: _fetchTasks,
-        child: SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 1. DATE & SUMMARY CARD
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF2E3192), Color(0xFF1BFFFF)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF2E3192).withValues(alpha: 0.25),
-                      blurRadius: 15,
-                      offset: const Offset(0, 6),
-                    ),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.calendar_today, color: Colors.white70, size: 14),
-                        const SizedBox(width: 6),
-                        Text(
-                          todayFormatted,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                totalCount == 0
-                                    ? 'Daily Tasks'
-                                    : '$yesCount Yes • $noCount No • $pendingCount Pending',
-                                style: const TextStyle(color: Colors.white70, fontSize: 13),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                totalCount == 0
-                                    ? '0 Tasks'
-                                    : (answeredCount == totalCount
-                                        ? 'All $totalCount Answered ✓'
-                                        : '$answeredCount / $totalCount Answered'),
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.25),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            totalCount == 0
-                                ? '0%'
-                                : '${((answeredCount / totalCount) * 100).round()}%',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: LinearProgressIndicator(
-                        value: totalCount > 0 ? (answeredCount / totalCount) : 0.0,
-                        minHeight: 8,
-                        backgroundColor: Colors.white.withValues(alpha: 0.25),
-                        valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 18),
-
-              // 2. FILTER TABS (All | Pending | Yes | No)
-              if (totalCount > 0) ...[
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      _buildFilterChip('All', 'all', totalCount),
-                      const SizedBox(width: 8),
-                      _buildFilterChip('Pending', 'pending', pendingCount),
-                      const SizedBox(width: 8),
-                      _buildFilterChip('Yes', 'yes', yesCount),
-                      const SizedBox(width: 8),
-                    ],
-                  ),
-                ),
-              ],
-
-              const SizedBox(height: 16),
-
-              // 3. TASK LIST OR EMPTY STATE
-              if (_isLoading && _tasks.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 40),
-                  child: Center(
-                    child: CircularProgressIndicator(color: Color(0xFF2E3192)),
-                  ),
-                )
-              else if (_tasks.isEmpty)
+      body: Container(
+        width: double.infinity,
+        height: double.infinity,
+        decoration: AttendanceFlowTheme.pageGradient,
+        child: RefreshIndicator(
+          color: AttendanceFlowTheme.pinkGlow,
+          onRefresh: _fetchTasks,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // 1. DATE & SUMMARY HERO CARD
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 20),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF4C0E6E), Color(0xFFD90479)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: Colors.grey[200]!),
+                    border: Border.all(
+                      color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.55),
+                      width: 1.2,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.35),
+                        blurRadius: 16,
+                        offset: const Offset(0, 6),
+                      ),
+                      BoxShadow(
+                        color: AttendanceFlowTheme.magenta.withValues(alpha: 0.28),
+                        blurRadius: 16,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
                   ),
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: Colors.indigo.withValues(alpha: 0.08),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.task_alt,
-                          size: 40,
-                          color: Color(0xFF2E3192),
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      const Text(
-                        'No Tasks Found',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.black87,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'There are no active tasks assigned to your role or profile today.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 13, color: Colors.grey[600]),
-                      ),
-                    ],
-                  ),
-                )
-              else if (displayedTasks.isEmpty)
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(vertical: 30),
-                  child: Center(
-                    child: Text(
-                      'No $_filter tasks',
-                      style: TextStyle(color: Colors.grey[600], fontSize: 14),
-                    ),
-                  ),
-                )
-              else
-                ListView.separated(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: displayedTasks.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 12),
-                  itemBuilder: (context, index) {
-                    final task = displayedTasks[index];
-                    final taskId = task['id']?.toString() ?? '';
-                    final isYes = _isTaskYes(task);
-                    final isNo = _isTaskNo(task);
-                    final isNoComplaint = _isTaskNoComplaint(task);
-                    final isAnswered = _isTaskAnswered(task);
-                    final isToggling = _togglingTaskIds.contains(taskId);
-                    final title = task['title']?.toString() ?? 'Task';
-                    final desc = task['description']?.toString() ?? '';
-                    final hasComplaintOption = title.toLowerCase().contains('complaint') ||
-                        title.contains('புகார்') ||
-                        desc.toLowerCase().contains('complaint') ||
-                        desc.contains('புகார்');
-                    final yesButtonText = _getYesButtonText(task);
-
-                    return AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-                      decoration: BoxDecoration(
-                        color: isYes
-                            ? const Color(0xFFF0FDF4)
-                            : (isNo
-                                ? const Color(0xFFFEF2F2)
-                                : (isNoComplaint ? const Color(0xFFF0F9FF) : Colors.white)),
-                        borderRadius: BorderRadius.circular(14),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.03),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.calendar_today_rounded,
+                            color: Color(0xFFFDE047),
+                            size: 13,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              todayFormatted,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ],
-                        border: Border.all(
-                          color: isYes
-                              ? const Color(0xFF86EFAC)
-                              : (isNo
-                                  ? const Color(0xFFFECACA)
-                                  : (isNoComplaint ? const Color(0xFFBAE6FD) : Colors.grey[200]!)),
-                          width: isAnswered ? 1.5 : 1,
-                        ),
                       ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      const SizedBox(height: 9),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
-                          // Task Icon (Replaces number 1 and tick circle)
-                          _buildTaskIconWidget(task),
-                          const SizedBox(width: 12),
-
-                          // Title, Description & Action Buttons
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  title,
+                                  totalCount == 0
+                                      ? 'Daily Tasks'
+                                      : '$yesCount Yes • $noCount No • $pendingCount Pending',
                                   style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.bold,
-                                    color: isYes
-                                        ? const Color(0xFF15803D)
-                                        : (isNo ? const Color(0xFF991B1B) : const Color(0xFF1E293B)),
-                                    height: 1.25,
+                                    color: Colors.white.withValues(alpha: 0.85),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
                                   ),
                                 ),
-                                if (desc.isNotEmpty) ...[
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    desc,
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      color: Color(0xFF64748B),
-                                      height: 1.25,
-                                    ),
-                                  ),
-                                ],
-                                const SizedBox(height: 6),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 4,
-                                  children: [
-                                    if ((task['frequency']?.toString() ?? '').toLowerCase() == 'random')
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFFFDF2F8),
-                                          borderRadius: BorderRadius.circular(6),
-                                          border: Border.all(color: const Color(0xFFF472B6)),
-                                        ),
-                                        child: Text(
-                                          '🎲 ரேண்டம் (${task['randomIntervalValue'] ?? 2}${task['randomIntervalUnit'] == 'minutes' ? 'm' : 'h'})',
-                                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFDB2777)),
-                                        ),
-                                      ),
-                                    if (task['requiresPhoto'] == true)
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFFFFF7ED),
-                                          borderRadius: BorderRadius.circular(6),
-                                          border: Border.all(color: const Color(0xFFFDBA74)),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const Icon(Icons.camera_alt, size: 12, color: Color(0xFFEA580C)),
-                                            const SizedBox(width: 3),
-                                            Text(
-                                              task['allowMultiplePhotos'] == true ? '📸 பல புகைப்படங்கள்' : '📸 புகைப்படம்',
-                                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFEA580C)),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-
-                                // Action Buttons (Yes & No strictly in one line, no breaking)
-                                SingleChildScrollView(
-                                  scrollDirection: Axis.horizontal,
-                                  physics: const BouncingScrollPhysics(),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      // YES BUTTON
-                                      Material(
-                                        color: Colors.transparent,
-                                        child: InkWell(
-                                          onTap: isToggling ? null : () => _handleTaskAction(task, 'yes'),
-                                          borderRadius: BorderRadius.circular(8),
-                                          child: AnimatedContainer(
-                                            duration: const Duration(milliseconds: 180),
-                                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-                                            decoration: BoxDecoration(
-                                              color: isNo
-                                                  ? const Color(0xFFDCFCE7)
-                                                  : const Color(0xFF00C853),
-                                              borderRadius: BorderRadius.circular(8),
-                                              border: isNo
-                                                  ? Border.all(color: const Color(0xFF86EFAC), width: 1)
-                                                  : null,
-                                              boxShadow: !isNo
-                                                  ? [
-                                                      BoxShadow(
-                                                        color: const Color(0xFF00C853).withValues(alpha: 0.25),
-                                                        blurRadius: 4,
-                                                        offset: const Offset(0, 2),
-                                                      )
-                                                    ]
-                                                  : null,
-                                            ),
-                                            alignment: Alignment.center,
-                                            child: isToggling && isYes
-                                                ? const SizedBox(
-                                                    width: 14,
-                                                    height: 14,
-                                                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                                  )
-                                                : Text(
-                                                    yesButtonText,
-                                                    maxLines: 1,
-                                                    softWrap: false,
-                                                    style: TextStyle(
-                                                      color: isNo ? const Color(0xFF15803D) : Colors.white,
-                                                      fontWeight: FontWeight.bold,
-                                                      fontSize: 13,
-                                                    ),
-                                                  ),
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-
-                                      // NO BUTTON
-                                      Material(
-                                        color: Colors.transparent,
-                                        child: InkWell(
-                                          onTap: isToggling ? null : () => _handleTaskAction(task, 'no'),
-                                          borderRadius: BorderRadius.circular(8),
-                                          child: AnimatedContainer(
-                                            duration: const Duration(milliseconds: 180),
-                                            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 7),
-                                            decoration: BoxDecoration(
-                                              color: isNo ? const Color(0xFFDC2626) : const Color(0xFFFEE2E2),
-                                              borderRadius: BorderRadius.circular(8),
-                                              border: isNo ? null : Border.all(color: const Color(0xFFFECACA), width: 1),
-                                              boxShadow: isNo
-                                                  ? [
-                                                      BoxShadow(
-                                                        color: const Color(0xFFDC2626).withValues(alpha: 0.25),
-                                                        blurRadius: 4,
-                                                        offset: const Offset(0, 2),
-                                                      )
-                                                    ]
-                                                  : null,
-                                            ),
-                                            alignment: Alignment.center,
-                                            child: isToggling && isNo
-                                                ? const SizedBox(
-                                                    width: 14,
-                                                    height: 14,
-                                                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                                  )
-                                                : Text(
-                                                    'No',
-                                                    maxLines: 1,
-                                                    softWrap: false,
-                                                    style: TextStyle(
-                                                      color: isNo ? Colors.white : const Color(0xFFDC2626),
-                                                      fontWeight: FontWeight.bold,
-                                                      fontSize: 13,
-                                                    ),
-                                                  ),
-                                          ),
-                                        ),
-                                      ),
-
-                                      // OPTIONAL NO COMPLAINT BUTTON
-                                      if (hasComplaintOption) ...[
-                                        const SizedBox(width: 8),
-                                        Material(
-                                          color: Colors.transparent,
-                                          child: InkWell(
-                                            onTap: isToggling ? null : () => _handleTaskAction(task, 'no_complaint'),
-                                            borderRadius: BorderRadius.circular(8),
-                                            child: AnimatedContainer(
-                                              duration: const Duration(milliseconds: 180),
-                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                                              decoration: BoxDecoration(
-                                                color: isNoComplaint ? const Color(0xFF0284C7) : const Color(0xFFE0F2FE),
-                                                borderRadius: BorderRadius.circular(8),
-                                                border: isNoComplaint ? null : Border.all(color: const Color(0xFFBAE6FD), width: 0.8),
-                                              ),
-                                              child: Text(
-                                                'No Complaint',
-                                                maxLines: 1,
-                                                softWrap: false,
-                                                style: TextStyle(
-                                                  color: isNoComplaint ? Colors.white : const Color(0xFF0284C7),
-                                                  fontWeight: FontWeight.bold,
-                                                  fontSize: 12,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-
-                                      // PHOTO PREVIEW LINK (if task completed with photo)
-                                      if (isYes && task['photoUrl'] != null && task['photoUrl'].toString().isNotEmpty) ...[
-                                        const SizedBox(width: 6),
-                                        IconButton(
-                                          icon: const Icon(Icons.photo_camera, size: 20, color: Color(0xFF00C853)),
-                                          tooltip: 'View Photo Proof',
-                                          padding: EdgeInsets.zero,
-                                          constraints: const BoxConstraints(),
-                                          onPressed: () => _showImagePreviewDialog(task['photoUrl'].toString(), title),
-                                        ),
-                                      ],
-                                    ],
+                                const SizedBox(height: 2),
+                                Text(
+                                  totalCount == 0
+                                      ? '0 Tasks'
+                                      : (answeredCount == totalCount
+                                          ? 'All $totalCount Answered ✓'
+                                          : '$answeredCount / $totalCount Answered'),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w900,
                                   ),
                                 ),
                               ],
                             ),
                           ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.22),
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.35),
+                              ),
+                            ),
+                            child: Text(
+                              totalCount == 0
+                                  ? '0%'
+                                  : '${((answeredCount / totalCount) * 100).round()}%',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
                         ],
                       ),
-                    );
-                  },
+                      const SizedBox(height: 10),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: LinearProgressIndicator(
+                          value: totalCount > 0 ? (answeredCount / totalCount) : 0.0,
+                          minHeight: 6,
+                          backgroundColor: Colors.white.withValues(alpha: 0.22),
+                          valueColor: const AlwaysStoppedAnimation<Color>(
+                            Color(0xFFFACC15),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
+
+                const SizedBox(height: 16),
+
+                // 2. FILTER TABS (All | Pending | Yes | No)
+                if (totalCount > 0) ...[
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _buildFilterChip('All', 'all', totalCount),
+                        const SizedBox(width: 8),
+                        _buildFilterChip('Pending', 'pending', pendingCount),
+                        const SizedBox(width: 8),
+                        _buildFilterChip('Yes', 'yes', yesCount),
+                        const SizedBox(width: 8),
+                        _buildFilterChip('No', 'no', noCount),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ] else
+                  const SizedBox(height: 4),
+
+                // 3. TASK LIST OR EMPTY STATE
+                if (_isLoading && _tasks.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 48),
+                    child: Center(
+                      child: CircularProgressIndicator(
+                        color: AttendanceFlowTheme.pinkGlow,
+                      ),
+                    ),
+                  )
+                else if (_tasks.isEmpty)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 38,
+                      horizontal: 20,
+                    ),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFFFFFFFF), Color(0xFFF5EEFF)],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: const Color(0xFFE5D4FF)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.32),
+                          blurRadius: 14,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: AttendanceFlowTheme.magenta.withValues(alpha: 0.12),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.task_alt_rounded,
+                            size: 40,
+                            color: AttendanceFlowTheme.magenta,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        const Text(
+                          'No Tasks Found',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF210A3A),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'There are no active tasks assigned to your role or profile today.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Color(0xFF5B4378),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else if (displayedTasks.isEmpty)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(vertical: 28),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFFFFFFFF), Color(0xFFF5EEFF)],
+                      ),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: const Color(0xFFE5D4FF)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.28),
+                          blurRadius: 12,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: Center(
+                      child: Text(
+                        'No $_filter tasks',
+                        style: const TextStyle(
+                          color: Color(0xFF4C356A),
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  ListView.separated(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: displayedTasks.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (context, index) {
+                      final task = displayedTasks[index];
+                      final taskId = task['id']?.toString() ?? '';
+                      final isYes = _isTaskYes(task);
+                      final isNo = _isTaskNo(task);
+                      final isNoComplaint = _isTaskNoComplaint(task);
+                      final isAnswered = _isTaskAnswered(task);
+                      final isToggling = _togglingTaskIds.contains(taskId);
+                      final title = task['title']?.toString() ?? 'Task';
+                      final desc = task['description']?.toString() ?? '';
+                      final hasComplaintOption =
+                          title.toLowerCase().contains('complaint') ||
+                          title.contains('புகார்') ||
+                          desc.toLowerCase().contains('complaint') ||
+                          desc.contains('புகார்');
+                      final customYes = task['yesText']?.toString().trim();
+                      final yesButtonText =
+                          (customYes != null && customYes.isNotEmpty && customYes.length <= 8)
+                              ? customYes
+                              : 'Yes';
+
+                      final List<Color> cardGradientColors = isYes
+                          ? const [Color(0xFFFFFFFF), Color(0xFFECFDF5)]
+                          : (isNo
+                              ? const [Color(0xFFFFFFFF), Color(0xFFFFF1F2)]
+                              : (isNoComplaint
+                                  ? const [Color(0xFFFFFFFF), Color(0xFFF0F9FF)]
+                                  : const [Color(0xFFFFFFFF), Color(0xFFF5EEFF)]));
+
+                      final Color cardBorderColor = isYes
+                          ? const Color(0xFF6EE7B7)
+                          : (isNo
+                              ? const Color(0xFFFDA4AF)
+                              : (isNoComplaint
+                                  ? const Color(0xFF7DD3FC)
+                                  : const Color(0xFFE5D4FF)));
+
+                      return AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: cardGradientColors,
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          borderRadius: BorderRadius.circular(14),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.28),
+                              blurRadius: 10,
+                              offset: const Offset(0, 4),
+                            ),
+                            BoxShadow(
+                              color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.12),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                          border: Border.all(
+                            color: cardBorderColor,
+                            width: isAnswered ? 1.5 : 1.1,
+                          ),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            _buildTaskIconWidget(task),
+                            const SizedBox(width: 9),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    title,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: isYes
+                                          ? const Color(0xFF15803D)
+                                          : (isNo
+                                              ? const Color(0xFFB91C1C)
+                                              : const Color(0xFF210A3A)),
+                                      height: 1.25,
+                                    ),
+                                  ),
+                                  if (desc.isNotEmpty) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      desc,
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: Color(0xFF5B4378),
+                                        height: 1.25,
+                                      ),
+                                    ),
+                                  ],
+                                  if (task['requiresPhoto'] == true) ...[
+                                    const SizedBox(height: 3),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.camera_alt_rounded,
+                                          size: 10,
+                                          color: Color(0xFFEA580C),
+                                        ),
+                                        const SizedBox(width: 3),
+                                        Text(
+                                          task['allowMultiplePhotos'] == true
+                                              ? 'பல புகைப்படங்கள்'
+                                              : 'புகைப்படம்',
+                                          style: const TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            color: Color(0xFFEA580C),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            // Right-aligned single-line Yes / No controls
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (isYes &&
+                                    task['photoUrl'] != null &&
+                                    task['photoUrl'].toString().isNotEmpty) ...[
+                                  IconButton(
+                                    icon: const Icon(
+                                      Icons.photo_camera_rounded,
+                                      size: 18,
+                                      color: Color(0xFF16A34A),
+                                    ),
+                                    tooltip: 'View Photo Proof',
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(),
+                                    onPressed: () => _showImagePreviewDialog(
+                                      task['photoUrl'].toString(),
+                                      title,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                ],
+                                _buildActionPillButton(
+                                  label: yesButtonText,
+                                  isSelected: isYes,
+                                  isMuted: isNo,
+                                  isLoading: isToggling && isYes,
+                                  activeBg: const Color(0xFF16A34A),
+                                  mutedBg: const Color(0xFFDCFCE7),
+                                  mutedFg: const Color(0xFF15803D),
+                                  mutedBorder: const Color(0xFF86EFAC),
+                                  onTap: isToggling
+                                      ? null
+                                      : () => _handleTaskAction(task, 'yes'),
+                                ),
+                                const SizedBox(width: 5),
+                                _buildActionPillButton(
+                                  label: 'No',
+                                  isSelected: isNo,
+                                  isMuted: !isNo,
+                                  isLoading: isToggling && isNo,
+                                  activeBg: const Color(0xFFDC2626),
+                                  mutedBg: const Color(0xFFFEE2E2),
+                                  mutedFg: const Color(0xFFDC2626),
+                                  mutedBorder: const Color(0xFFFECACA),
+                                  onTap: isToggling
+                                      ? null
+                                      : () => _handleTaskAction(task, 'no'),
+                                ),
+                                if (hasComplaintOption) ...[
+                                  const SizedBox(width: 5),
+                                  _buildActionPillButton(
+                                    label: 'None',
+                                    isSelected: isNoComplaint,
+                                    isMuted: !isNoComplaint,
+                                    isLoading: isToggling && isNoComplaint,
+                                    activeBg: const Color(0xFF0284C7),
+                                    mutedBg: const Color(0xFFE0F2FE),
+                                    mutedFg: const Color(0xFF0284C7),
+                                    mutedBorder: const Color(0xFFBAE6FD),
+                                    fontSize: 11,
+                                    onTap: isToggling
+                                        ? null
+                                        : () => _handleTaskAction(
+                                              task,
+                                              'no_complaint',
+                                            ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActionPillButton({
+    required String label,
+    required bool isSelected,
+    required bool isMuted,
+    required bool isLoading,
+    required Color activeBg,
+    required Color mutedBg,
+    required Color mutedFg,
+    required Color mutedBorder,
+    required VoidCallback? onTap,
+    double fontSize = 11.5,
+  }) {
+    final bool fillSolid = !isMuted || isSelected;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          height: 28,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: fillSolid ? activeBg : mutedBg,
+            borderRadius: BorderRadius.circular(8),
+            border: fillSolid ? null : Border.all(color: mutedBorder, width: 1),
+            boxShadow: fillSolid
+                ? [
+                    BoxShadow(
+                      color: activeBg.withValues(alpha: 0.22),
+                      blurRadius: 3,
+                      offset: const Offset(0, 1),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              isLoading
+                  ? const SizedBox(
+                      width: 11,
+                      height: 11,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : Text(
+                      label,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        color: fillSolid ? Colors.white : mutedFg,
+                        fontWeight: FontWeight.w800,
+                        fontSize: fontSize,
+                      ),
+                    ),
             ],
           ),
         ),
@@ -1291,40 +1396,60 @@ class _DailyTasksPageState extends State<DailyTasksPage> {
     final isSelected = _filter == value;
     return GestureDetector(
       onTap: () => setState(() => _filter = value),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFF2E3192) : Colors.white,
+          gradient: isSelected
+              ? const LinearGradient(
+                  colors: [Color(0xFFC0066E), Color(0xFFEC1D8B)],
+                )
+              : const LinearGradient(
+                  colors: [Color(0xFFFFFFFF), Color(0xFFF5EEFF)],
+                ),
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: isSelected ? const Color(0xFF2E3192) : Colors.grey[300]!,
+            color: isSelected
+                ? AttendanceFlowTheme.pinkGlow
+                : const Color(0xFFE5D4FF),
+            width: 1.2,
           ),
+          boxShadow: [
+            BoxShadow(
+              color: isSelected
+                  ? AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.35)
+                  : Colors.black.withValues(alpha: 0.25),
+              blurRadius: 8,
+              offset: const Offset(0, 3),
+            ),
+          ],
         ),
         child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
             Text(
               label,
               style: TextStyle(
-                fontSize: 12,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                color: isSelected ? Colors.white : Colors.black87,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+                color: isSelected ? Colors.white : const Color(0xFF210A3A),
               ),
             ),
-            const SizedBox(width: 4),
+            const SizedBox(width: 6),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
               decoration: BoxDecoration(
                 color: isSelected
-                    ? Colors.white.withValues(alpha: 0.25)
-                    : Colors.grey[200],
+                    ? Colors.white.withValues(alpha: 0.24)
+                    : const Color(0xFFE9D8FD),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Text(
                 '$count',
                 style: TextStyle(
                   fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  color: isSelected ? Colors.white : Colors.grey[700],
+                  fontWeight: FontWeight.w800,
+                  color: isSelected ? Colors.white : const Color(0xFF4C1D95),
                 ),
               ),
             ),

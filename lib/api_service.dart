@@ -2164,6 +2164,17 @@ Future<List<dynamic>> fetchEmployees() async {
         return 'image/png';
       case 'webp':
         return 'image/webp';
+      case 'mp4':
+      case 'm4v':
+        return 'video/mp4';
+      case 'mov':
+        return 'video/quicktime';
+      case 'webm':
+        return 'video/webm';
+      case 'mkv':
+        return 'video/x-matroska';
+      case 'avi':
+        return 'video/x-msvideo';
       default:
         return 'image/jpeg';
     }
@@ -2341,6 +2352,7 @@ Future<List<dynamic>> fetchEmployees() async {
             'photo': comp?['photo'],
             'photoUrl': comp?['photoUrl'],
             'notes': comp?['notes'] ?? '',
+            'labels': t['labels'] ?? [],
           };
         }).toList();
 
@@ -3011,6 +3023,279 @@ Future<List<dynamic>> fetchEmployees() async {
       debugPrint('fetchReportCardRules error: $e');
     }
     return [];
+  }
+
+  // ── My Products & Menu / Recipes / Ingredients / Costing / Video / SOP ────
+
+  Map<String, String> _apiHeaders(String? token, {bool json = false}) => {
+        'Accept': 'application/json',
+        'x-app-key': 'bf_pos_9f8d7e6c5b4a3210',
+        'x-app-secret': 'bf_pos_9f8d7e6c5b4a3210',
+        if (json) 'Content-Type': 'application/json',
+        if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+      };
+
+  Future<Map<String, dynamic>> fetchChefProductsAndMenu({
+    String scope = 'all',
+    List<String>? kitchenCategoryIds,
+    List<String>? stockCategoryIds,
+  }) async {
+    final token = await _getToken();
+    try {
+      final url = '$_baseUrl/chef/my-products-menu?scope=${Uri.encodeQueryComponent(scope)}';
+      final res = await http.get(
+        Uri.parse(url),
+        headers: _apiHeaders(token),
+      );
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body);
+        if (data is Map<String, dynamic> && data['success'] == true) {
+          return {
+            ...data,
+            'recipesBackendReady': true,
+          };
+        }
+      }
+    } catch (e) {
+      debugPrint('fetchChefProductsAndMenu custom endpoint fallback: $e');
+    }
+
+    // Fallback using standard /categories, /products, and /recipes endpoints
+    final kIds = (kitchenCategoryIds ?? const <String>[])
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList();
+    final sIds = (stockCategoryIds ?? const <String>[])
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList();
+
+    List<String> targetCatIds;
+    if (scope == 'kitchen') {
+      targetCatIds = kIds;
+    } else if (scope == 'stock') {
+      targetCatIds = sIds;
+    } else {
+      targetCatIds = <String>{...kIds, ...sIds}.toList();
+    }
+
+    final categories = await fetchCategories(forceRefresh: true);
+    final filteredCats = targetCatIds.isEmpty
+        ? categories
+        : categories.where((c) {
+            final cid = (c is Map ? (c['id'] ?? c['_id']) : c)?.toString().trim() ?? '';
+            return targetCatIds.contains(cid);
+          }).toList();
+
+    final products = await fetchProducts(
+      categoryIds: targetCatIds.isNotEmpty ? targetCatIds : null,
+    );
+
+    bool recipesReady = false;
+    final Map<String, dynamic> recipesByProd = {};
+    try {
+      final rRes = await http.get(
+        Uri.parse('$_baseUrl/recipes?limit=1000&depth=1&sort=-updatedAt'),
+        headers: _apiHeaders(token),
+      );
+      if (rRes.statusCode == 200) {
+        recipesReady = true;
+        final rData = jsonDecode(rRes.body);
+        final rDocs = (rData['docs'] as List?) ?? const [];
+        for (final raw in rDocs) {
+          if (raw is! Map) continue;
+          final prod = raw['product'];
+          final pid = (prod is Map ? (prod['id'] ?? prod['_id']) : prod)?.toString().trim() ?? '';
+          if (pid.isEmpty) continue;
+          if (!recipesByProd.containsKey(pid) ||
+              (recipesByProd[pid]['status'] != 'approved' && raw['status'] == 'approved')) {
+            recipesByProd[pid] = Map<String, dynamic>.from(raw);
+          }
+        }
+      }
+    } catch (_) {}
+
+    final currentUserId = (await storage.read(key: 'userId'))?.trim() ?? '';
+    int myAdded = 0;
+    int pending = 0;
+
+    final enriched = products.map((raw) {
+      final prod = Map<String, dynamic>.from(raw as Map);
+      final pid = (prod['id'] ?? prod['_id'])?.toString().trim() ?? '';
+      final recipe = recipesByProd[pid];
+      final createdBy = prod['createdBy'];
+      final createdById =
+          (createdBy is Map ? (createdBy['id'] ?? createdBy['_id']) : createdBy)?.toString().trim() ?? '';
+      final subBy = recipe?['submittedBy'];
+      final subById =
+          (subBy is Map ? (subBy['id'] ?? subBy['_id']) : subBy)?.toString().trim() ?? '';
+      final isMyAdded = currentUserId.isNotEmpty &&
+          (createdById == currentUserId || subById == currentUserId);
+      final status = (recipe?['status'] ?? prod['recipeStatus'] ?? 'none').toString();
+      if (isMyAdded) myAdded++;
+      if (status == 'pending') pending++;
+      return {
+        ...prod,
+        'recipe': recipe,
+        'recipeStatus': status,
+        'isMyAdded': isMyAdded,
+      };
+    }).toList();
+
+    return {
+      'success': true,
+      'recipesBackendReady': recipesReady,
+      'kitchenCategoryIds': kIds,
+      'stockCategoryIds': sIds,
+      'categories': filteredCats,
+      'products': enriched,
+      'counts': {
+        'all': enriched.length,
+        'myAdded': myAdded,
+        'pending': pending,
+      },
+    };
+  }
+
+  Future<List<Map<String, dynamic>>> fetchRecipesForProduct(String productId) async {
+    final token = await _getToken();
+    final res = await http.get(
+      Uri.parse(
+        '$_baseUrl/recipes?where[product][equals]=${Uri.encodeQueryComponent(productId)}&depth=1&sort=-updatedAt&limit=50',
+      ),
+      headers: _apiHeaders(token),
+    );
+    if (res.statusCode == 200) {
+      final data = jsonDecode(res.body);
+      final docs = (data['docs'] as List?) ?? const [];
+      return docs.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    }
+    throw Exception('Recipes service returned ${res.statusCode}');
+  }
+
+  Future<Map<String, dynamic>> uploadMediaWithPrefix(
+    File file, {
+    String prefix = 'products',
+  }) async {
+    final token = await _getToken();
+    final uri = Uri.parse('$_baseUrl/media?prefix=${Uri.encodeQueryComponent(prefix)}');
+    final req = http.MultipartRequest('POST', uri);
+    req.headers.addAll(_apiHeaders(token));
+    final mimeType = _guessMimeType(file.path);
+    req.files.add(
+      await http.MultipartFile.fromPath(
+        'file',
+        file.path,
+        contentType: http_parser.MediaType.parse(mimeType),
+      ),
+    );
+    final streamed = await req.send();
+    final res = await http.Response.fromStream(streamed);
+    if (res.statusCode != 200 && res.statusCode != 201) {
+      throw Exception('Upload failed (${res.statusCode}): ${res.body}');
+    }
+    final decoded = jsonDecode(res.body);
+    final doc = decoded['doc'] is Map ? Map<String, dynamic>.from(decoded['doc']) : Map<String, dynamic>.from(decoded);
+    return doc;
+  }
+
+  Future<Map<String, dynamic>> uploadRecipeVideo(
+    File videoFile, {
+    String? title,
+    String? durationLabel,
+  }) async {
+    final token = await _getToken();
+    final uri = Uri.parse('$_baseUrl/recipe-videos');
+    final req = http.MultipartRequest('POST', uri);
+    req.headers.addAll(_apiHeaders(token));
+    if (title != null && title.trim().isNotEmpty) {
+      req.fields['_payload'] = jsonEncode({
+        'title': title.trim(),
+        if (durationLabel != null && durationLabel.trim().isNotEmpty)
+          'durationLabel': durationLabel.trim(),
+      });
+    }
+    final mimeType = _guessMimeType(videoFile.path);
+    req.files.add(
+      await http.MultipartFile.fromPath(
+        'file',
+        videoFile.path,
+        contentType: http_parser.MediaType.parse(mimeType),
+      ),
+    );
+    final streamed = await req.send();
+    final res = await http.Response.fromStream(streamed);
+    if (res.statusCode != 200 && res.statusCode != 201) {
+      throw Exception('Video upload failed (${res.statusCode}): ${res.body}');
+    }
+    final decoded = jsonDecode(res.body);
+    return decoded['doc'] is Map
+        ? Map<String, dynamic>.from(decoded['doc'])
+        : Map<String, dynamic>.from(decoded);
+  }
+
+  Future<Map<String, dynamic>> createChefProduct(Map<String, dynamic> payload) async {
+    final token = await _getToken();
+    final res = await http.post(
+      Uri.parse('$_baseUrl/products'),
+      headers: _apiHeaders(token, json: true),
+      body: jsonEncode(payload),
+    );
+    if (res.statusCode != 200 && res.statusCode != 201) {
+      throw Exception('Failed to create product (${res.statusCode}): ${res.body}');
+    }
+    final decoded = jsonDecode(res.body);
+    return decoded['doc'] is Map
+        ? Map<String, dynamic>.from(decoded['doc'])
+        : Map<String, dynamic>.from(decoded);
+  }
+
+  Future<Map<String, dynamic>> saveRecipe({
+    String? recipeId,
+    required Map<String, dynamic> payload,
+  }) async {
+    final token = await _getToken();
+    final isEdit = recipeId != null && recipeId.trim().isNotEmpty;
+    final uri = Uri.parse(
+      isEdit ? '$_baseUrl/recipes/${recipeId.trim()}' : '$_baseUrl/recipes',
+    );
+    final res = isEdit
+        ? await http.patch(uri, headers: _apiHeaders(token, json: true), body: jsonEncode(payload))
+        : await http.post(uri, headers: _apiHeaders(token, json: true), body: jsonEncode(payload));
+    if (res.statusCode != 200 && res.statusCode != 201) {
+      throw Exception('Failed to save recipe (${res.statusCode}): ${res.body}');
+    }
+    final decoded = jsonDecode(res.body);
+    return decoded['doc'] is Map
+        ? Map<String, dynamic>.from(decoded['doc'])
+        : Map<String, dynamic>.from(decoded);
+  }
+
+  Future<Map<String, dynamic>> reviewRecipe({
+    required String recipeId,
+    required String action, // 'approve' | 'send_back'
+    double? otherCost,
+    double? sellingPrice,
+    String? officeRemarks,
+  }) async {
+    final token = await _getToken();
+    final res = await http.post(
+      Uri.parse('$_baseUrl/recipes/$recipeId/review'),
+      headers: _apiHeaders(token, json: true),
+      body: jsonEncode({
+        'action': action,
+        if (otherCost != null) 'otherCost': otherCost,
+        if (sellingPrice != null) 'sellingPrice': sellingPrice,
+        if (officeRemarks != null) 'officeRemarks': officeRemarks,
+      }),
+    );
+    if (res.statusCode != 200 && res.statusCode != 201) {
+      throw Exception('Failed to review recipe (${res.statusCode}): ${res.body}');
+    }
+    final decoded = jsonDecode(res.body);
+    return Map<String, dynamic>.from(decoded);
   }
 }
 

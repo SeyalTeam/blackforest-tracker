@@ -11,6 +11,7 @@ import 'geofence_util.dart';
 import 'tracker_realtime_service.dart';
 import 'profile_page.dart';
 import 'attendance_manager.dart';
+import 'attendance_flow_pages.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -24,6 +25,7 @@ class _LoginPageState extends State<LoginPage> {
   final TextEditingController _branchController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
   bool _isLoading = false;
+  bool _obscurePassword = true;
   String? _privateIp;
   bool _isIpAuthorized = true; // Default to true until check completes
   List<String> _dynamicAllowedRanges = [];
@@ -658,111 +660,284 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
+  InputDecoration _buildInputDecoration({
+    required String label,
+    required IconData prefixIcon,
+    Widget? suffixIcon,
+  }) {
+    final borderRadius = BorderRadius.circular(14);
+    return InputDecoration(
+      labelText: label,
+      labelStyle: TextStyle(
+        color: Colors.white.withValues(alpha: 0.72),
+        fontSize: 14,
+        fontWeight: FontWeight.w500,
+      ),
+      floatingLabelStyle: const TextStyle(
+        color: Color(0xFFF472B6),
+        fontWeight: FontWeight.w700,
+      ),
+      prefixIcon: Icon(
+        prefixIcon,
+        color: Colors.white.withValues(alpha: 0.78),
+        size: 20,
+      ),
+      suffixIcon: suffixIcon,
+      filled: true,
+      fillColor: Colors.white.withValues(alpha: 0.08),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: borderRadius,
+        borderSide: BorderSide(
+          color: Colors.white.withValues(alpha: 0.18),
+          width: 1.1,
+        ),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: borderRadius,
+        borderSide: const BorderSide(
+          color: AttendanceFlowTheme.pinkGlow,
+          width: 1.6,
+        ),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: borderRadius,
+        borderSide: const BorderSide(
+          color: Color(0xFFFF5A6E),
+          width: 1.2,
+        ),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: borderRadius,
+        borderSide: const BorderSide(
+          color: Color(0xFFFF5A6E),
+          width: 1.6,
+        ),
+      ),
+      errorStyle: const TextStyle(
+        color: Color(0xFFFF8A98),
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Text(
-                  'Blackforest Tracker',
-                  style: TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.black,
-                  ),
-                ),
-                const SizedBox(height: 48),
-                TextFormField(
-                  controller: _branchController,
-                  decoration: const InputDecoration(
-                    labelText: 'Username',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.person),
-                  ),
-                  validator: (value) {
-                    if (value == null || value.isEmpty) {
-                      return 'Please enter username';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  controller: _passwordController,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Password',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.lock),
-                  ),
-                  validator: (value) {
-                    if (value == null || value.isEmpty) {
-                      return 'Please enter password';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 24),
-                SizedBox(
-                  width: double.infinity,
-                  height: 50,
-                  child: ElevatedButton(
-                    onPressed: _isLoading ? null : _login,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.black,
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
+      backgroundColor: AttendanceFlowTheme.bgTop,
+      body: Container(
+        width: double.infinity,
+        height: double.infinity,
+        decoration: AttendanceFlowTheme.pageGradient,
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Form(
+                  key: _formKey,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const IFoodzBrandTitle(fontSize: 38),
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: const Text(
+                          'TRACKER WORKSPACE',
+                          style: TextStyle(
+                            color: Color(0xFFFBCFE8),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.2,
+                          ),
+                        ),
                       ),
-                    ),
-                    child: _isLoading
-                        ? const CircularProgressIndicator(color: Colors.white)
-                        : const Text('Login', style: TextStyle(fontSize: 18)),
-                  ),
-                ),
-                if (_privateIp != null) ...[
-                  const SizedBox(height: 24),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Colors.grey[50],
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: Colors.grey[200]!),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _buildIpRow(
-                          Icons.lan,
-                          'Private IP',
-                          _privateIp!,
-                          isAuthorized: _isIpAuthorized,
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        height: 148,
+                        child: Image.asset(
+                          'assets/images/lady_chef_welcome.png',
+                          fit: BoxFit.contain,
+                          alignment: Alignment.bottomCenter,
+                          errorBuilder: (_, __, ___) => const Icon(
+                            Icons.restaurant_menu_rounded,
+                            size: 80,
+                            color: Colors.white70,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
+                        decoration: BoxDecoration(
+                          color: AttendanceFlowTheme.cardDark.withValues(alpha: 0.90),
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                            color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.48),
+                            width: 1.3,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: AttendanceFlowTheme.magenta.withValues(alpha: 0.22),
+                              blurRadius: 24,
+                              offset: const Offset(0, 10),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const Text(
+                              'Employee Sign In',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 22,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Sign in to start your shift & attendance',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.68),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(height: 22),
+                            TextFormField(
+                              controller: _branchController,
+                              textInputAction: TextInputAction.next,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              cursorColor: AttendanceFlowTheme.pinkGlow,
+                              decoration: _buildInputDecoration(
+                                label: 'Username',
+                                prefixIcon: Icons.person_outline_rounded,
+                              ),
+                              validator: (value) {
+                                if (value == null || value.isEmpty) {
+                                  return 'Please enter username';
+                                }
+                                return null;
+                              },
+                            ),
+                            const SizedBox(height: 16),
+                            TextFormField(
+                              controller: _passwordController,
+                              obscureText: _obscurePassword,
+                              textInputAction: TextInputAction.done,
+                              onFieldSubmitted: (_) {
+                                if (!_isLoading) _login();
+                              },
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              cursorColor: AttendanceFlowTheme.pinkGlow,
+                              decoration: _buildInputDecoration(
+                                label: 'Password',
+                                prefixIcon: Icons.lock_outline_rounded,
+                                suffixIcon: IconButton(
+                                  icon: Icon(
+                                    _obscurePassword
+                                        ? Icons.visibility_off_outlined
+                                        : Icons.visibility_outlined,
+                                    color: Colors.white.withValues(alpha: 0.65),
+                                    size: 20,
+                                  ),
+                                  onPressed: () {
+                                    setState(() {
+                                      _obscurePassword = !_obscurePassword;
+                                    });
+                                  },
+                                ),
+                              ),
+                              validator: (value) {
+                                if (value == null || value.isEmpty) {
+                                  return 'Please enter password';
+                                }
+                                return null;
+                              },
+                            ),
+                            const SizedBox(height: 22),
+                            GlowingPrimaryButton(
+                              label: 'LOGIN',
+                              icon: Icons.login_rounded,
+                              isLoading: _isLoading,
+                              enabled: !_isLoading,
+                              onPressed: _login,
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_privateIp != null) ...[
+                        const SizedBox(height: 18),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.07),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: _isIpAuthorized
+                                  ? AttendanceFlowTheme.emerald.withValues(alpha: 0.45)
+                                  : const Color(0xFFFF5A6E).withValues(alpha: 0.6),
+                              width: 1.1,
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _buildIpRow(
+                                Icons.lan_rounded,
+                                'Private IP',
+                                _privateIp!,
+                                isAuthorized: _isIpAuthorized,
+                              ),
+                              if (!_isIpAuthorized)
+                                const Padding(
+                                  padding: EdgeInsets.only(top: 6),
+                                  child: Text(
+                                    'Unauthorized Network',
+                                    style: TextStyle(
+                                      color: Color(0xFFFF8A98),
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                       ],
-                    ),
+                    ],
                   ),
-                  if (!_isIpAuthorized)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8.0),
-                      child: Text(
-                        'Unauthorized Network',
-                        style: TextStyle(
-                          color: Colors.red[700],
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                ],
-              ],
+                ),
+              ),
             ),
           ),
         ),
@@ -776,9 +951,19 @@ class _LoginPageState extends State<LoginPage> {
     String value, {
     bool? isAuthorized,
   }) {
+    final statusColor = (isAuthorized != null && isAuthorized)
+        ? const Color(0xFF4ADE80)
+        : (isAuthorized != null && !isAuthorized)
+        ? const Color(0xFFFF8A98)
+        : Colors.white;
+
     return Row(
       children: [
-        Icon(icon, size: 18, color: Colors.grey[600]),
+        Icon(
+          icon,
+          size: 18,
+          color: Colors.white.withValues(alpha: 0.68),
+        ),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
@@ -787,22 +972,19 @@ class _LoginPageState extends State<LoginPage> {
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 12,
-                  color: Colors.grey[500],
-                  fontWeight: FontWeight.w500,
+                  fontSize: 11.5,
+                  color: Colors.white.withValues(alpha: 0.6),
+                  fontWeight: FontWeight.w600,
                 ),
               ),
+              const SizedBox(height: 1),
               Text(
                 value,
                 style: TextStyle(
-                  fontSize: 16,
-                  color: (isAuthorized != null && isAuthorized)
-                      ? Colors.green[700]
-                      : (isAuthorized != null && !isAuthorized)
-                      ? Colors.red[700]
-                      : Colors.grey[800],
+                  fontSize: 15,
+                  color: statusColor,
                   fontFamily: 'monospace',
-                  fontWeight: FontWeight.bold,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
             ],
@@ -810,9 +992,9 @@ class _LoginPageState extends State<LoginPage> {
         ),
         if (isAuthorized != null)
           Icon(
-            isAuthorized ? Icons.check_circle : Icons.error,
-            size: 16,
-            color: isAuthorized ? Colors.green : Colors.red,
+            isAuthorized ? Icons.check_circle_rounded : Icons.error_rounded,
+            size: 18,
+            color: statusColor,
           ),
       ],
     );

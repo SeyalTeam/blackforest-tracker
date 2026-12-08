@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import 'api_service.dart';
+import 'attendance_flow_pages.dart';
 import 'chat_page.dart';
 import 'profile_page.dart';
 import 'smooth_navigation.dart';
@@ -30,126 +31,47 @@ class _WatcherFooter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      top: false,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.08),
-              blurRadius: 16,
-              offset: const Offset(0, -2),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: _FooterItem(
-                icon: Icons.home_rounded,
-                label: 'HOME',
-                isSelected: selectedTab == WatcherFooterTab.home,
-                onTap: () => onSelected(WatcherFooterTab.home),
-              ),
-            ),
-            Expanded(
-              child: ValueListenableBuilder<int>(
-                valueListenable: ChatPage.unreadChatNotifier,
-                builder: (_, unread, __) {
-                  final count = unread > 0 ? unread : chatBadgeCount;
-                  return _FooterItem(
-                    icon: Icons.forum_rounded,
-                    label: 'CHAT',
+    return ValueListenableBuilder<int>(
+      valueListenable: ChatPage.unreadChatNotifier,
+      builder: (_, unread, __) {
+        final totalUnread = unread > 0 ? unread : chatBadgeCount;
+        return ValueListenableBuilder<String?>(
+          valueListenable: ChatPage.latestUnreadMessageNotifier,
+          builder: (_, latestMsg, __) {
+            return IFoodzFooterContainer(
+              bubbleUnreadCount:
+                  selectedTab == WatcherFooterTab.chat ? 0 : totalUnread,
+              bubbleMessage: latestMsg,
+              bubbleSenderName: resolveRoleAvatarName('watcher'),
+              onBubbleTap: selectedTab == WatcherFooterTab.chat
+                  ? null
+                  : () => onSelected(WatcherFooterTab.chat),
+              children: [
+                Expanded(
+                  child: IFoodzFooterCardItem(
+                    activeIcon: Icons.home_rounded,
+                    inactiveIcon: Icons.home_outlined,
+                    label: 'HOME',
+                    isSelected: selectedTab == WatcherFooterTab.home,
+                    onTap: () => onSelected(WatcherFooterTab.home),
+                  ),
+                ),
+                Expanded(
+                  child: IFoodzFooterCardItem(
+                    activeIcon: Icons.forum_rounded,
+                    inactiveIcon: Icons.forum_outlined,
+                    label: resolveRoleChatLabel('watcher', uppercase: true),
+                    avatarAsset: resolveRoleAvatarAsset('watcher'),
                     isSelected: selectedTab == WatcherFooterTab.chat,
                     onTap: () => onSelected(WatcherFooterTab.chat),
-                    badgeCount: count,
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _FooterItem extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final bool isSelected;
-  final int badgeCount;
-
-  const _FooterItem({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    required this.isSelected,
-    this.badgeCount = 0,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final active = Colors.black;
-    final inactive = Colors.grey[600]!;
-
-    return InkWell(
-      borderRadius: BorderRadius.circular(14),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Icon(icon, color: isSelected ? active : inactive, size: 24),
-                if (badgeCount > 0)
-                  Positioned(
-                    right: -6,
-                    top: -4,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEF4444),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: Colors.white, width: 1),
-                      ),
-                      constraints:
-                          const BoxConstraints(minWidth: 16, minHeight: 16),
-                      child: Text(
-                        badgeCount > 99 ? '99+' : '$badgeCount',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 9,
-                          fontWeight: FontWeight.bold,
-                          height: 1.1,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
+                    badgeCount: totalUnread,
                   ),
+                ),
               ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: TextStyle(
-                color: isSelected ? active : inactive,
-                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                fontSize: 12,
-              ),
-            ),
-          ],
-        ),
-      ),
+            );
+          },
+        );
+      },
     );
   }
 }
@@ -259,6 +181,7 @@ class _WatcherHomeState extends State<WatcherHome> {
         ChatPage(
           footerMode: 'STOCK',
           chatBadgeCount: _chatUnread,
+          userRole: 'watcher',
         ),
       ),
     ).then((_) => _fetchChatUnread());
@@ -351,15 +274,46 @@ class _WatcherHomeState extends State<WatcherHome> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.grey[50],
+      backgroundColor: AttendanceFlowTheme.bgTop,
       appBar: AppBar(
-        title: const Text('CCTV Watch'),
-        backgroundColor: Colors.black,
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const IFoodzBrandTitle(fontSize: 22),
+            const SizedBox(width: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: AttendanceFlowTheme.magenta.withValues(alpha: 0.25),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.5),
+                ),
+              ),
+              child: const Text(
+                'CCTV Watch',
+                style: TextStyle(
+                  color: Color(0xFFFBCFE8),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+        backgroundColor: AttendanceFlowTheme.bgTop,
         foregroundColor: Colors.white,
         elevation: 0,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Container(
+            height: 1,
+            color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.2),
+          ),
+        ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.call_rounded, color: Colors.greenAccent),
+            icon: const Icon(Icons.call_rounded, color: Color(0xFF4ADE80)),
             tooltip: 'Live Contacts & Call History',
             onPressed: () {
               Navigator.push(
@@ -389,21 +343,29 @@ class _WatcherHomeState extends State<WatcherHome> {
           ),
         ],
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
-              onRefresh: () => _fetchReports(),
-              child: _reports.isEmpty
-                  ? _buildEmptyState()
-                  : ListView.builder(
-                      padding: const EdgeInsets.all(16),
-                      itemCount: _reports.length,
-                      itemBuilder: (_, i) => _buildReportCard(_reports[i]),
-                    ),
-            ),
+      body: Container(
+        decoration: AttendanceFlowTheme.pageGradient,
+        child: _isLoading
+            ? const Center(
+                child: CircularProgressIndicator(
+                  color: AttendanceFlowTheme.pinkGlow,
+                ),
+              )
+            : RefreshIndicator(
+                color: AttendanceFlowTheme.pinkGlow,
+                onRefresh: () => _fetchReports(),
+                child: _reports.isEmpty
+                    ? _buildEmptyState()
+                    : ListView.builder(
+                        padding: const EdgeInsets.all(16),
+                        itemCount: _reports.length,
+                        itemBuilder: (_, i) => _buildReportCard(_reports[i]),
+                      ),
+              ),
+      ),
       floatingActionButton: FloatingActionButton(
         onPressed: _openUpload,
-        backgroundColor: Colors.black,
+        backgroundColor: AttendanceFlowTheme.magenta,
         foregroundColor: Colors.white,
         tooltip: 'New CCTV Report',
         child: const Icon(Icons.add_a_photo_rounded),
@@ -423,20 +385,27 @@ class _WatcherHomeState extends State<WatcherHome> {
         Center(
           child: Column(
             children: [
-              Icon(Icons.videocam_off_rounded, size: 72, color: Colors.grey[300]),
+              Icon(
+                Icons.videocam_off_rounded,
+                size: 72,
+                color: Colors.white.withValues(alpha: 0.25),
+              ),
               const SizedBox(height: 16),
-              Text(
+              const Text(
                 'No reports yet',
                 style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
-                  color: Colors.grey[600],
+                  color: Colors.white,
                 ),
               ),
               const SizedBox(height: 8),
               Text(
                 'Tap + to submit a new CCTV report',
-                style: TextStyle(fontSize: 14, color: Colors.grey[400]),
+                style: TextStyle(
+                  fontSize: 14,
+                  color: Colors.white.withValues(alpha: 0.65),
+                ),
               ),
             ],
           ),
@@ -458,12 +427,24 @@ class _WatcherHomeState extends State<WatcherHome> {
       child: Container(
         margin: const EdgeInsets.only(bottom: 14),
         decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.grey.shade100),
+          gradient: const LinearGradient(
+            colors: [Color(0xFFFFFFFF), Color(0xFFF6F0FF)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: const Color(0xFFE5D4FF),
+            width: 1.2,
+          ),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.04),
+              color: Colors.black.withValues(alpha: 0.32),
+              blurRadius: 14,
+              offset: const Offset(0, 6),
+            ),
+            BoxShadow(
+              color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.12),
               blurRadius: 8,
               offset: const Offset(0, 2),
             ),
@@ -475,8 +456,8 @@ class _WatcherHomeState extends State<WatcherHome> {
             // ── Thumbnail ────────────────────────────────────────────────
             ClipRRect(
               borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(16),
-                bottomLeft: Radius.circular(16),
+                topLeft: Radius.circular(18),
+                bottomLeft: Radius.circular(18),
               ),
               child: SizedBox(
                 width: 100,
@@ -505,9 +486,9 @@ class _WatcherHomeState extends State<WatcherHome> {
                           child: Text(
                             branch,
                             style: const TextStyle(
-                              fontWeight: FontWeight.bold,
+                              fontWeight: FontWeight.w800,
                               fontSize: 14,
-                              color: Colors.black87,
+                              color: Color(0xFF210A3A),
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -519,13 +500,16 @@ class _WatcherHomeState extends State<WatcherHome> {
                             vertical: 3,
                           ),
                           decoration: BoxDecoration(
-                            color: color.withValues(alpha: 0.12),
+                            color: color.withValues(alpha: 0.14),
                             borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: color.withValues(alpha: 0.4),
+                            ),
                           ),
                           child: Text(
                             _labelForStatus(status),
                             style: TextStyle(
-                              color: color,
+                              color: Color.lerp(color, Colors.black, 0.15) ?? color,
                               fontSize: 11,
                               fontWeight: FontWeight.bold,
                             ),
@@ -539,9 +523,9 @@ class _WatcherHomeState extends State<WatcherHome> {
                       message,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 12,
-                        color: Colors.grey[600],
+                        color: Color(0xFF4C356A),
                         height: 1.4,
                       ),
                     ),
@@ -578,14 +562,18 @@ class _WatcherHomeState extends State<WatcherHome> {
                     // Date
                     Row(
                       children: [
-                        Icon(Icons.access_time_rounded,
-                            size: 12, color: Colors.grey[400]),
+                        const Icon(
+                          Icons.access_time_rounded,
+                          size: 12,
+                          color: Color(0xFF7B6399),
+                        ),
                         const SizedBox(width: 4),
                         Text(
                           date,
-                          style: TextStyle(
+                          style: const TextStyle(
                             fontSize: 11,
-                            color: Colors.grey[400],
+                            color: Color(0xFF7B6399),
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
                       ],
@@ -597,7 +585,10 @@ class _WatcherHomeState extends State<WatcherHome> {
 
             const Padding(
               padding: EdgeInsets.all(12),
-              child: Icon(Icons.chevron_right_rounded, color: Colors.grey),
+              child: Icon(
+                Icons.chevron_right_rounded,
+                color: Color(0xFF7B6399),
+              ),
             ),
           ],
         ),
@@ -607,8 +598,12 @@ class _WatcherHomeState extends State<WatcherHome> {
 
   Widget _thumbPlaceholder() {
     return Container(
-      color: Colors.grey[100],
-      child: Icon(Icons.videocam_rounded, color: Colors.grey[400], size: 32),
+      color: const Color(0xFFF1E8FF),
+      child: const Icon(
+        Icons.videocam_rounded,
+        color: Color(0xFF8B6BB3),
+        size: 32,
+      ),
     );
   }
 }

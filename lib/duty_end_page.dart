@@ -64,8 +64,15 @@ class _DutyEndPageState extends State<DutyEndPage> {
 
   bool _isTaskDone(Map<String, dynamic> task) {
     final status = task['status']?.toString().toLowerCase().trim();
-    if (status == 'yes' || status == 'completed' || status == 'no_complaint') return true;
-    if (status == null && task['completed'] == true) return true;
+    if (status == 'yes' ||
+        status == 'no' ||
+        status == 'completed' ||
+        status == 'no_complaint') {
+      return true;
+    }
+    if ((status == null || status.isEmpty) && task['completed'] == true) {
+      return true;
+    }
     return false;
   }
 
@@ -74,9 +81,15 @@ class _DutyEndPageState extends State<DutyEndPage> {
     try {
       final res = await ApiService.instance.fetchMyDailyTasks();
       if (res['success'] == true && res['tasks'] is List) {
+        // Periodic random tasks (e.g. scheduled chef cleaning popups) run
+        // independently on their own interval and must never block Duty End.
         final allTasks = List<Map<String, dynamic>>.from(
           (res['tasks'] as List).map((e) => Map<String, dynamic>.from(e as Map)),
-        );
+        ).where(
+          (t) =>
+              (t['frequency']?.toString() ?? '').toLowerCase().trim() !=
+              'random',
+        ).toList();
         final completed = <Map<String, dynamic>>[];
         final pending = <Map<String, dynamic>>[];
         for (final t in allTasks) {
