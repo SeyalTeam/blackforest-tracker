@@ -1532,6 +1532,87 @@ Future<List<dynamic>> fetchEmployees() async {
     }
   }
 
+  Future<Map<String, dynamic>?> fetchLatestRawMaterialBillRate({
+    required String rawMaterialId,
+    List<String>? companyIds,
+  }) async {
+    try {
+      final token = await _getToken();
+      final rmId = rawMaterialId.trim();
+      if (rmId.isEmpty) return null;
+
+      final uri = Uri.parse(
+        '$_baseUrl/raw-material-billings'
+        '?where[rawMaterials][in]=${Uri.encodeQueryComponent(rmId)}'
+        '&where[status][not_equals]=cancelled'
+        '&sort=-date,-createdAt'
+        '&limit=25'
+        '&depth=0',
+      );
+      final res = await http.get(
+        uri,
+        headers: token != null ? {'Authorization': 'Bearer $token'} : {},
+      );
+      if (res.statusCode != 200) return null;
+      final data = jsonDecode(res.body);
+      final docs = (data['docs'] as List?) ?? const [];
+      final targetCompanies = (companyIds ?? const <String>[])
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toSet();
+
+      for (final rawDoc in docs) {
+        if (rawDoc is! Map) continue;
+        final docComp = rawDoc['company'];
+        final compId = (docComp is Map
+                ? (docComp['id'] ?? docComp['_id'])
+                : docComp)
+            ?.toString()
+            .trim() ??
+            '';
+        if (targetCompanies.isNotEmpty && !targetCompanies.contains(compId)) {
+          continue;
+        }
+        final list = (rawDoc['rawMaterialsList'] as List?) ?? const [];
+        for (final rawItem in list) {
+          if (rawItem is! Map) continue;
+          final itemRm = rawItem['rawMaterial'];
+          final itemRmId = (itemRm is Map
+                  ? (itemRm['id'] ?? itemRm['_id'])
+                  : itemRm)
+              ?.toString()
+              .trim() ??
+              '';
+          if (itemRmId != rmId) continue;
+
+          double qty = (rawItem['quantity'] as num?)?.toDouble() ?? 0;
+          if (qty <= 0) {
+            final pkgSize = (rawItem['packageSize'] as num?)?.toDouble() ?? 0;
+            final numPkg = (rawItem['numberOfPackages'] as num?)?.toDouble() ?? 0;
+            if (pkgSize > 0 && numPkg > 0) {
+              qty = pkgSize * numPkg;
+            }
+          }
+          final totalAmt = (rawItem['totalAmount'] as num?)?.toDouble() ?? 0;
+          if (qty > 0 && totalAmt > 0) {
+            return {
+              'billId': (rawDoc['id'] ?? rawDoc['_id'] ?? '').toString(),
+              'date': (rawDoc['date'] ?? '').toString(),
+              'companyId': compId,
+              'quantity': qty,
+              'totalAmount': totalAmt,
+              'ratePerPurchaseUnit': totalAmt / qty,
+            };
+          }
+        }
+      }
+      return null;
+    } catch (e) {
+      debugPrint('fetchLatestRawMaterialBillRate error: $e');
+      return null;
+    }
+  }
+
   Future<List<dynamic>> fetchDealers() async {
     try {
       final token = await _getToken();

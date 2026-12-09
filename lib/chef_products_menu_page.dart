@@ -1,36 +1,37 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'api_service.dart';
 import 'attendance_flow_pages.dart';
 
 const List<String> _ingredientUnits = [
+  'bag',
+  'bottle',
+  'box',
+  'cup',
   'g',
   'kg',
-  'ml',
   'l',
-  'pcs',
+  'ml',
   'pack',
-  'tbsp',
-  'tsp',
-  'cup',
+  'pcs',
   'pinch',
-  'bag',
+  'tbsp',
   'tin',
-  'box',
-  'bottle',
+  'tsp',
 ];
 
 const List<String> _yieldUnits = [
-  'pcs',
-  'kg',
+  'box',
   'g',
+  'kg',
   'l',
   'ml',
   'pack',
-  'box',
+  'pcs',
   'plate',
 ];
 
@@ -40,6 +41,69 @@ String _relId(dynamic val) {
     return (val['id'] ?? val['_id'] ?? val['value'] ?? '').toString().trim();
   }
   return val.toString().trim();
+}
+
+List<String> _relIds(dynamic val) {
+  if (val == null) return const [];
+  if (val is List) {
+    return val
+        .map(_relId)
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList();
+  }
+  final single = _relId(val);
+  return single.isNotEmpty ? [single] : const [];
+}
+
+double? _computeConvertedUnitCost({
+  required double? ratePerPurchaseUnit,
+  required String purchaseUnit,
+  required String recipeUnit,
+  double packSize = 0,
+}) {
+  if (ratePerPurchaseUnit == null || ratePerPurchaseUnit <= 0) return null;
+  final pUnit = purchaseUnit.trim().toLowerCase();
+  final rUnit = recipeUnit.trim().toLowerCase();
+  if (pUnit.isEmpty || rUnit.isEmpty || pUnit == rUnit) {
+    return ratePerPurchaseUnit;
+  }
+
+  const massToGrams = <String, double>{'g': 1.0, 'kg': 1000.0};
+  const volumeToMl = <String, double>{
+    'ml': 1.0,
+    'l': 1000.0,
+    'tsp': 5.0,
+    'tbsp': 15.0,
+    'cup': 240.0,
+  };
+  const containerUnits = <String>{
+    'bag',
+    'tin',
+    'box',
+    'pack',
+    'bottle',
+    'can',
+    'drum',
+    'carton',
+  };
+
+  if (massToGrams.containsKey(pUnit) && massToGrams.containsKey(rUnit)) {
+    return ratePerPurchaseUnit * (massToGrams[rUnit]! / massToGrams[pUnit]!);
+  }
+  if (volumeToMl.containsKey(pUnit) && volumeToMl.containsKey(rUnit)) {
+    return ratePerPurchaseUnit * (volumeToMl[rUnit]! / volumeToMl[pUnit]!);
+  }
+  if (containerUnits.contains(pUnit) && packSize > 0) {
+    // Container packSize represents kg or L (e.g. 25 kg bag or 15 L tin).
+    if (massToGrams.containsKey(rUnit)) {
+      return ratePerPurchaseUnit * (massToGrams[rUnit]! / (packSize * 1000.0));
+    }
+    if (volumeToMl.containsKey(rUnit)) {
+      return ratePerPurchaseUnit * (volumeToMl[rUnit]! / (packSize * 1000.0));
+    }
+  }
+  return null;
 }
 
 String _resolveImageUrl(dynamic product) {
@@ -101,6 +165,7 @@ class _MyProductsMenuPageState extends State<MyProductsMenuPage> {
 
   List<String> _kitchenCatIds = [];
   List<String> _stockCatIds = [];
+  List<String> _companyIds = [];
   List<Map<String, dynamic>> _categories = [];
   List<Map<String, dynamic>> _products = [];
   List<Map<String, dynamic>> _rawMaterials = [];
@@ -128,6 +193,77 @@ class _MyProductsMenuPageState extends State<MyProductsMenuPage> {
     super.dispose();
   }
 
+  Future<List<String>> _resolveUserCompanyIds() async {
+    const storage = FlutterSecureStorage();
+    final companyIds = <String>{};
+    try {
+      final storedBranchId = (await storage.read(key: 'userBranchId'))?.trim() ?? '';
+      final results = await Future.wait([
+        ApiService.instance.fetchUserProfile().catchError((_) => <String, dynamic>{}),
+        ApiService.instance.fetchBranches().catchError((_) => <dynamic>[]),
+      ]);
+      final profile = results[0] as Map<String, dynamic>;
+      final branches = results[1] as List<dynamic>;
+
+      String activeBranchId = storedBranchId;
+      if (activeBranchId.isEmpty) {
+        activeBranchId = _relId(profile['lastLoginBranch']);
+      }
+      if (activeBranchId.isEmpty) {
+        activeBranchId = _relId(profile['branch']);
+      }
+      if (activeBranchId.isEmpty) {
+        final kBranches = _relIds(profile['kitchenBranches']);
+        if (kBranches.isNotEmpty) activeBranchId = kBranches.first;
+      }
+
+      if (activeBranchId.isNotEmpty) {
+        for (final b in branches) {
+          if (b is Map && _relId(b) == activeBranchId) {
+            companyIds.addAll(_relIds(b['company']));
+            break;
+          }
+        }
+      }
+
+      if (companyIds.isEmpty) {
+        companyIds.addAll(_relIds(profile['company']));
+      }
+    } catch (e) {
+      debugPrint('Failed resolving user companyIds: $e');
+    }
+    return companyIds.toList();
+  }
+
+  bool _rawMaterialBelongsToCompanies(
+    Map<String, dynamic> rm,
+    Set<String> targetCompanies,
+  ) {
+    if (targetCompanies.isEmpty) return true;
+    final directCompanies = _relIds(rm['company']);
+    if (directCompanies.isNotEmpty) {
+      return directCompanies.any(targetCompanies.contains);
+    }
+    final variants = rm['variants'];
+    if (variants is List && variants.isNotEmpty) {
+      final variantCompanies = <String>[];
+      for (final v in variants) {
+        if (v is Map) variantCompanies.addAll(_relIds(v['company']));
+      }
+      if (variantCompanies.isNotEmpty) {
+        return variantCompanies.any(targetCompanies.contains);
+      }
+    }
+    final cat = rm['category'];
+    if (cat is Map) {
+      final catCompanies = _relIds(cat['company']);
+      if (catCompanies.isNotEmpty) {
+        return catCompanies.any(targetCompanies.contains);
+      }
+    }
+    return false;
+  }
+
   Future<void> _loadData() async {
     if (mounted) {
       setState(() {
@@ -142,11 +278,13 @@ class _MyProductsMenuPageState extends State<MyProductsMenuPage> {
           kitchenCategoryIds: _kitchenCatIds,
           stockCategoryIds: _stockCatIds,
         ),
-        ApiService.instance.fetchRawMaterials().catchError((_) => <dynamic>[]),
+        ApiService.instance.fetchRawMaterials(depth: 2).catchError((_) => <dynamic>[]),
+        _resolveUserCompanyIds(),
       ]);
 
       final data = results[0] as Map<String, dynamic>;
       final rawMats = results[1] as List<dynamic>;
+      final resolvedCompanies = (results[2] as List<String>).toSet();
 
       if (!mounted) return;
       final serverK = (data['kitchenCategoryIds'] as List?)
@@ -161,9 +299,16 @@ class _MyProductsMenuPageState extends State<MyProductsMenuPage> {
           [];
       final counts = (data['counts'] as Map?) ?? const {};
 
+      final scopedRawMats = rawMats
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .where((rm) => _rawMaterialBelongsToCompanies(rm, resolvedCompanies))
+          .toList();
+
       setState(() {
         if (serverK.isNotEmpty) _kitchenCatIds = serverK;
         if (serverS.isNotEmpty) _stockCatIds = serverS;
+        _companyIds = resolvedCompanies.toList();
         _recipesBackendReady = data['recipesBackendReady'] != false;
         _categories = ((data['categories'] as List?) ?? const [])
             .whereType<Map>()
@@ -173,10 +318,7 @@ class _MyProductsMenuPageState extends State<MyProductsMenuPage> {
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
-        _rawMaterials = rawMats
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
+        _rawMaterials = scopedRawMats;
         _allCount = (counts['all'] as num?)?.toInt() ?? _products.length;
         _myAddedCount = (counts['myAdded'] as num?)?.toInt() ?? 0;
         _pendingCount = (counts['pending'] as num?)?.toInt() ?? 0;
@@ -236,6 +378,7 @@ class _MyProductsMenuPageState extends State<MyProductsMenuPage> {
           product: product,
           userRole: widget.userRole,
           rawMaterials: _rawMaterials,
+          companyIds: _companyIds,
         ),
       ),
     );
@@ -1141,12 +1284,14 @@ class ProductRecipeDetailPage extends StatefulWidget {
   final Map<String, dynamic> product;
   final String userRole;
   final List<Map<String, dynamic>> rawMaterials;
+  final List<String> companyIds;
 
   const ProductRecipeDetailPage({
     super.key,
     required this.product,
     required this.userRole,
     required this.rawMaterials,
+    this.companyIds = const [],
   });
 
   @override
@@ -1460,21 +1605,411 @@ class _ProductRecipeDetailPageState extends State<ProductRecipeDetailPage>
     }
   }
 
+  List<Map<String, dynamic>> _sortedRawMaterials([String query = '']) {
+    final q = query.trim().toLowerCase();
+    final filtered = widget.rawMaterials.where((rm) {
+      if (q.isEmpty) return true;
+      final n = (rm['name'] ?? '').toString().toLowerCase();
+      final u = (rm['unit'] ?? '').toString().toLowerCase();
+      return n.contains(q) || u.contains(q);
+    }).toList();
+    filtered.sort((a, b) {
+      final an = (a['name'] ?? '').toString().trim().toUpperCase();
+      final bn = (b['name'] ?? '').toString().trim().toUpperCase();
+      return an.compareTo(bn);
+    });
+    return filtered;
+  }
+
+  Future<Map<String, dynamic>?> _showSearchableRawMaterialSheet(
+    String currentSelectedId,
+  ) async {
+    final searchCtrl = TextEditingController();
+    const alphabet = <String>[
+      'A',
+      'B',
+      'C',
+      'D',
+      'E',
+      'F',
+      'G',
+      'H',
+      'I',
+      'J',
+      'K',
+      'L',
+      'M',
+      'N',
+      'O',
+      'P',
+      'Q',
+      'R',
+      'S',
+      'T',
+      'U',
+      'V',
+      'W',
+      'X',
+      'Y',
+      'Z',
+    ];
+    String query = '';
+    String? selectedLetter;
+
+    return showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final allSorted = _sortedRawMaterials(query);
+            final availableLetters = <String>{};
+            for (final rm in allSorted) {
+              final rawName = (rm['name'] ?? '').toString().trim().toUpperCase();
+              if (rawName.isNotEmpty && RegExp(r'[A-Z]').hasMatch(rawName[0])) {
+                availableLetters.add(rawName[0]);
+              }
+            }
+
+            final items = selectedLetter == null
+                ? allSorted
+                : allSorted.where((rm) {
+                    final rawName = (rm['name'] ?? '').toString().trim().toUpperCase();
+                    return rawName.startsWith(selectedLetter!);
+                  }).toList();
+
+            final Map<String, List<Map<String, dynamic>>> grouped = {};
+            for (final rm in items) {
+              final rawName = (rm['name'] ?? '').toString().trim().toUpperCase();
+              final firstChar = rawName.isNotEmpty ? rawName[0] : '#';
+              final letter = RegExp(r'[A-Z]').hasMatch(firstChar) ? firstChar : '#';
+              grouped.putIfAbsent(letter, () => []).add(rm);
+            }
+            final letters = grouped.keys.toList()..sort();
+
+            return DraggableScrollableSheet(
+              initialChildSize: 0.82,
+              minChildSize: 0.55,
+              maxChildSize: 0.94,
+              expand: false,
+              builder: (_, scrollCtrl) => Container(
+                padding: EdgeInsets.fromLTRB(
+                  14,
+                  14,
+                  10,
+                  MediaQuery.of(ctx).viewInsets.bottom + 14,
+                ),
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Color(0xFF2B0D49), Color(0xFF160728)],
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                  ),
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            selectedLetter == null
+                                ? 'INGREDIENTS (${items.length})'
+                                : 'INGREDIENTS "$selectedLetter" (${items.length})',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 0.6,
+                            ),
+                          ),
+                        ),
+                        if (selectedLetter != null)
+                          TextButton(
+                            onPressed: () =>
+                                setSheetState(() => selectedLetter = null),
+                            child: const Text(
+                              'SHOW ALL',
+                              style: TextStyle(
+                                color: Color(0xFFF472B6),
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: searchCtrl,
+                      textCapitalization: TextCapitalization.characters,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.4,
+                      ),
+                      decoration: _darkInputDeco('SEARCH INGREDIENT BY NAME...').copyWith(
+                        prefixIcon: const Icon(Icons.search_rounded, color: Colors.white70),
+                        suffixIcon: query.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear_rounded, color: Colors.white70),
+                                onPressed: () {
+                                  searchCtrl.clear();
+                                  setSheetState(() => query = '');
+                                },
+                              )
+                            : null,
+                      ),
+                      onChanged: (v) => setSheetState(() => query = v),
+                    ),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: items.isEmpty
+                                ? Center(
+                                    child: Text(
+                                      selectedLetter != null
+                                          ? 'NO INGREDIENTS STARTING WITH "$selectedLetter"'
+                                          : 'NO COMPANY INGREDIENTS FOUND',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: Colors.white.withValues(alpha: 0.68),
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  )
+                                : ListView.builder(
+                                    controller: scrollCtrl,
+                                    itemCount: letters.length,
+                                    itemBuilder: (_, idx) {
+                                      final letter = letters[idx];
+                                      final groupItems = grouped[letter]!;
+                                      return Column(
+                                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                                        children: [
+                                          Container(
+                                            margin: const EdgeInsets.only(top: 6, bottom: 4),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                              vertical: 5,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: AttendanceFlowTheme.magenta.withValues(alpha: 0.25),
+                                              borderRadius: BorderRadius.circular(8),
+                                              border: Border.all(
+                                                color: AttendanceFlowTheme.magenta.withValues(alpha: 0.6),
+                                              ),
+                                            ),
+                                            child: Text(
+                                              letter,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w900,
+                                                letterSpacing: 1.0,
+                                              ),
+                                            ),
+                                          ),
+                                          ...groupItems.map((rm) {
+                                            final id = _relId(rm);
+                                            final n = (rm['name'] ?? '').toString().trim().toUpperCase();
+                                            final u = (rm['unit'] ?? '').toString().trim().toUpperCase();
+                                            final isSelected = id == currentSelectedId;
+                                            return InkWell(
+                                              onTap: () => Navigator.pop(ctx, rm),
+                                              borderRadius: BorderRadius.circular(10),
+                                              child: Container(
+                                                margin: const EdgeInsets.symmetric(vertical: 2.5),
+                                                padding: const EdgeInsets.symmetric(
+                                                  horizontal: 12,
+                                                  vertical: 11,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: isSelected
+                                                      ? AttendanceFlowTheme.magenta.withValues(alpha: 0.24)
+                                                      : Colors.white.withValues(alpha: 0.06),
+                                                  borderRadius: BorderRadius.circular(10),
+                                                  border: isSelected
+                                                      ? Border.all(color: AttendanceFlowTheme.magenta)
+                                                      : null,
+                                                ),
+                                                child: Row(
+                                                  children: [
+                                                    Expanded(
+                                                      child: Text(
+                                                        n,
+                                                        maxLines: 2,
+                                                        overflow: TextOverflow.ellipsis,
+                                                        style: const TextStyle(
+                                                          color: Colors.white,
+                                                          fontSize: 15.5,
+                                                          fontWeight: FontWeight.w800,
+                                                          letterSpacing: 0.4,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    if (u.isNotEmpty) ...[
+                                                      const SizedBox(width: 8),
+                                                      Container(
+                                                        padding: const EdgeInsets.symmetric(
+                                                          horizontal: 8,
+                                                          vertical: 3,
+                                                        ),
+                                                        decoration: BoxDecoration(
+                                                          color: Colors.white.withValues(alpha: 0.14),
+                                                          borderRadius: BorderRadius.circular(6),
+                                                        ),
+                                                        child: Text(
+                                                          u,
+                                                          style: const TextStyle(
+                                                            color: Colors.white,
+                                                            fontSize: 13.5,
+                                                            fontWeight: FontWeight.w900,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ],
+                                                ),
+                                              ),
+                                            );
+                                          }),
+                                        ],
+                                      );
+                                    },
+                                  ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            width: 34,
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.06),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.12),
+                              ),
+                            ),
+                            child: SingleChildScrollView(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  GestureDetector(
+                                    onTap: () => setSheetState(() => selectedLetter = null),
+                                    child: Container(
+                                      width: 28,
+                                      padding: const EdgeInsets.symmetric(vertical: 4),
+                                      margin: const EdgeInsets.symmetric(vertical: 1),
+                                      decoration: BoxDecoration(
+                                        color: selectedLetter == null
+                                            ? AttendanceFlowTheme.magenta
+                                            : Colors.transparent,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: const Text(
+                                        'ALL',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w900,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  ...alphabet.map((letter) {
+                                    final isActive = selectedLetter == letter;
+                                    final hasItems = availableLetters.contains(letter);
+                                    return GestureDetector(
+                                      onTap: () => setSheetState(() {
+                                        selectedLetter = isActive ? null : letter;
+                                      }),
+                                      child: Container(
+                                        width: 26,
+                                        padding: const EdgeInsets.symmetric(vertical: 2.5),
+                                        margin: const EdgeInsets.symmetric(vertical: 0.5),
+                                        decoration: BoxDecoration(
+                                          color: isActive
+                                              ? AttendanceFlowTheme.magenta
+                                              : Colors.transparent,
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          letter,
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            color: isActive
+                                                ? Colors.white
+                                                : (hasItems
+                                                    ? Colors.white
+                                                    : Colors.white.withValues(alpha: 0.28)),
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  }),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Future<void> _showAddIngredientDialog([int? editIndex]) async {
     final existing = editIndex != null ? _ingredients[editIndex] : null;
-    final nameCtrl =
-        TextEditingController(text: (existing?['name'] ?? '').toString());
+    final nameCtrl = TextEditingController(
+      text: (existing?['name'] ?? '').toString().toUpperCase(),
+    );
     final qtyCtrl = TextEditingController(
       text: existing != null ? _fmtNum(_toDouble(existing['quantity'])) : '',
     );
-    final unitCostCtrl = TextEditingController(
-      text: existing != null ? _fmtNum(_toDouble(existing['unitCost'])) : '0',
+    final initialQty = _toDouble(existing?['quantity']);
+    final initialUnitCost = _toDouble(existing?['unitCost']);
+    final initialTotalCost = _toDouble(existing?['totalCost']) > 0
+        ? _toDouble(existing?['totalCost'])
+        : (initialQty * initialUnitCost);
+    final costCtrl = TextEditingController(
+      text: existing != null ? initialTotalCost.toStringAsFixed(2) : '0',
     );
     final noteCtrl =
         TextEditingController(text: (existing?['notes'] ?? '').toString());
-    String selectedUnit = (existing?['unit'] ?? 'g').toString();
+    String selectedUnit = (existing?['unit'] ?? 'g').toString().toLowerCase();
     if (!_ingredientUnits.contains(selectedUnit)) selectedUnit = 'g';
     String selectedRawMatId = _relId(existing?['rawMaterial']);
+
+    double? latestBillTotal;
+    double? latestBillQty;
+    double? latestRatePerPurchaseUnit;
+    String purchaseUnit = '';
+    double purchasePackSize = 0;
+    String latestBillDate = '';
+    bool isLoadingRate = false;
+    bool didInitFetchRate = false;
+    bool manualCostEdited = existing != null && initialTotalCost > 0;
+    double computedUnitCost = initialUnitCost;
 
     await showModalBottomSheet(
       context: context,
@@ -1483,6 +2018,103 @@ class _ProductRecipeDetailPageState extends State<ProductRecipeDetailPage>
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
           final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
+          final matchedRaw = selectedRawMatId.isEmpty
+              ? <String, dynamic>{}
+              : widget.rawMaterials.firstWhere(
+                  (r) => _relId(r) == selectedRawMatId,
+                  orElse: () => <String, dynamic>{},
+                );
+          if (matchedRaw.isNotEmpty && purchaseUnit.isEmpty) {
+            purchaseUnit = (matchedRaw['unit'] ?? '').toString().trim().toLowerCase();
+            purchasePackSize = _toDouble(matchedRaw['packSize']);
+          }
+          final selectedRawLabel = matchedRaw.isNotEmpty
+              ? '${(matchedRaw['name'] ?? '').toString().trim().toUpperCase()} (${(matchedRaw['unit'] ?? '').toString().trim().toUpperCase()})'
+              : '';
+          final typedQuery = nameCtrl.text.trim();
+          final quickSuggestions =
+              (widget.rawMaterials.isNotEmpty && typedQuery.isNotEmpty && selectedRawMatId.isEmpty)
+                  ? _sortedRawMaterials(typedQuery).take(6).toList()
+                  : <Map<String, dynamic>>[];
+
+          void recalculateAutoCost() {
+            final q = double.tryParse(qtyCtrl.text.trim()) ?? 0;
+            final converted = _computeConvertedUnitCost(
+              ratePerPurchaseUnit: latestRatePerPurchaseUnit,
+              purchaseUnit: purchaseUnit,
+              recipeUnit: selectedUnit,
+              packSize: purchasePackSize,
+            );
+            if (converted != null && converted > 0) {
+              computedUnitCost = converted;
+              if (!manualCostEdited) {
+                final total = q > 0 ? (q * converted) : 0.0;
+                costCtrl.text = total.toStringAsFixed(2);
+              }
+            }
+          }
+
+          Future<void> loadMarketRate(String rmId, {bool overrideManual = false}) async {
+            if (rmId.isEmpty) return;
+            setModalState(() {
+              isLoadingRate = true;
+              if (overrideManual) manualCostEdited = false;
+            });
+            final rateData = await ApiService.instance.fetchLatestRawMaterialBillRate(
+              rawMaterialId: rmId,
+              companyIds: widget.companyIds,
+            );
+            if (!ctx.mounted) return;
+            setModalState(() {
+              isLoadingRate = false;
+              if (rateData != null) {
+                latestBillQty = _toDouble(rateData['quantity']);
+                latestBillTotal = _toDouble(rateData['totalAmount']);
+                latestRatePerPurchaseUnit = _toDouble(rateData['ratePerPurchaseUnit']);
+                final rawDate = (rateData['date'] ?? '').toString();
+                latestBillDate = rawDate.length >= 10 ? rawDate.substring(0, 10) : rawDate;
+                recalculateAutoCost();
+              } else {
+                latestBillQty = null;
+                latestBillTotal = null;
+                latestRatePerPurchaseUnit = null;
+                latestBillDate = '';
+              }
+            });
+          }
+
+          if (!didInitFetchRate && selectedRawMatId.isNotEmpty) {
+            didInitFetchRate = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (ctx.mounted) {
+                loadMarketRate(selectedRawMatId, overrideManual: false);
+              }
+            });
+          }
+
+          void applyRawMaterial(Map<String, dynamic> match) {
+            final rmId = _relId(match);
+            setModalState(() {
+              selectedRawMatId = rmId;
+              nameCtrl.text = (match['name'] ?? '').toString().trim().toUpperCase();
+              nameCtrl.selection = TextSelection.collapsed(offset: nameCtrl.text.length);
+              purchaseUnit = (match['unit'] ?? '').toString().trim().toLowerCase();
+              purchasePackSize = _toDouble(match['packSize']);
+              if (_ingredientUnits.contains(purchaseUnit)) {
+                selectedUnit = purchaseUnit;
+              }
+              manualCostEdited = false;
+            });
+            loadMarketRate(rmId, overrideManual: true);
+          }
+
+          final currentConvertedUnitRate = _computeConvertedUnitCost(
+            ratePerPurchaseUnit: latestRatePerPurchaseUnit,
+            purchaseUnit: purchaseUnit,
+            recipeUnit: selectedUnit,
+            packSize: purchasePackSize,
+          );
+
           return Container(
             padding: EdgeInsets.fromLTRB(18, 14, 18, bottomInset + 22),
             decoration: const BoxDecoration(
@@ -1499,64 +2131,233 @@ class _ProductRecipeDetailPageState extends State<ProductRecipeDetailPage>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    editIndex == null ? 'Add Ingredient' : 'Edit Ingredient',
+                    editIndex == null ? 'ADD INGREDIENT' : 'EDIT INGREDIENT',
                     style: const TextStyle(
                       color: Colors.white,
-                      fontSize: 17,
+                      fontSize: 18,
                       fontWeight: FontWeight.w900,
+                      letterSpacing: 0.6,
                     ),
                   ),
                   const SizedBox(height: 12),
                   if (widget.rawMaterials.isNotEmpty) ...[
-                    DropdownButtonFormField<String>(
-                      isExpanded: true,
-                      initialValue:
-                          selectedRawMatId.isNotEmpty ? selectedRawMatId : null,
-                      dropdownColor: const Color(0xFF230B38),
-                      style: const TextStyle(color: Colors.white, fontSize: 13.5),
-                      decoration: _darkInputDeco(
-                        'Pick Raw Material (Optional)',
-                      ),
-                      items: widget.rawMaterials.map((rm) {
-                        final id = _relId(rm);
-                        final n = (rm['name'] ?? '').toString();
-                        final u = (rm['unit'] ?? '').toString();
-                        return DropdownMenuItem(
-                          value: id,
-                          child: Text(
-                            '$n ($u)',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                    InkWell(
+                      onTap: () async {
+                        final picked = await _showSearchableRawMaterialSheet(
+                          selectedRawMatId,
                         );
-                      }).toList(),
-                      onChanged: (val) {
-                        setModalState(() {
-                          selectedRawMatId = val ?? '';
-                          final match = widget.rawMaterials.firstWhere(
-                            (r) => _relId(r) == selectedRawMatId,
-                            orElse: () => <String, dynamic>{},
-                          );
-                          if (match.isNotEmpty) {
-                            nameCtrl.text = (match['name'] ?? '').toString();
-                            final rmUnit = (match['unit'] ?? '').toString();
-                            if (_ingredientUnits.contains(rmUnit)) {
-                              selectedUnit = rmUnit;
-                            }
-                          }
-                        });
+                        if (picked != null) {
+                          applyRawMaterial(picked);
+                        }
                       },
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 13,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: selectedRawLabel.isNotEmpty
+                                ? AttendanceFlowTheme.magenta
+                                : Colors.white.withValues(alpha: 0.25),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.search_rounded,
+                              color: Colors.white70,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                selectedRawLabel.isNotEmpty
+                                    ? selectedRawLabel
+                                    : 'SEARCH & PICK INGREDIENT (A - Z)',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: selectedRawLabel.isNotEmpty
+                                      ? Colors.white
+                                      : Colors.white70,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.4,
+                                ),
+                              ),
+                            ),
+                            if (selectedRawMatId.isNotEmpty)
+                              GestureDetector(
+                                onTap: () => setModalState(() {
+                                  selectedRawMatId = '';
+                                  latestRatePerPurchaseUnit = null;
+                                  latestBillQty = null;
+                                  latestBillTotal = null;
+                                  latestBillDate = '';
+                                  purchaseUnit = '';
+                                  purchasePackSize = 0;
+                                }),
+                                child: const Icon(
+                                  Icons.close_rounded,
+                                  color: Colors.white70,
+                                  size: 18,
+                                ),
+                              )
+                            else
+                              const Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                color: Colors.white70,
+                              ),
+                          ],
+                        ),
+                      ),
                     ),
                     const SizedBox(height: 10),
                   ],
                   TextField(
                     controller: nameCtrl,
-                    style: const TextStyle(color: Colors.white),
-                    decoration: _darkInputDeco(
-                      'Ingredient Name * (e.g. Puff Pastry Sheet)',
+                    textCapitalization: TextCapitalization.characters,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.4,
                     ),
+                    decoration: _darkInputDeco(
+                      'INGREDIENT NAME * (TYPE TO SEARCH)',
+                    ),
+                    onChanged: (_) => setModalState(() {
+                      if (selectedRawMatId.isNotEmpty) {
+                        selectedRawMatId = '';
+                        latestRatePerPurchaseUnit = null;
+                        latestBillQty = null;
+                        latestBillTotal = null;
+                        latestBillDate = '';
+                        purchaseUnit = '';
+                        purchasePackSize = 0;
+                      }
+                    }),
                   ),
+                  if (quickSuggestions.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      constraints: const BoxConstraints(maxHeight: 165),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF230B38),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: AttendanceFlowTheme.magenta.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: quickSuggestions.length,
+                        separatorBuilder: (_, __) => Divider(
+                          height: 1,
+                          color: Colors.white.withValues(alpha: 0.1),
+                        ),
+                        itemBuilder: (_, idx) {
+                          final rm = quickSuggestions[idx];
+                          final n = (rm['name'] ?? '').toString().trim().toUpperCase();
+                          final u = (rm['unit'] ?? '').toString().trim().toUpperCase();
+                          return InkWell(
+                            onTap: () => applyRawMaterial(rm),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 9,
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      n,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 0.4,
+                                      ),
+                                    ),
+                                  ),
+                                  if (u.isNotEmpty)
+                                    Text(
+                                      u,
+                                      style: const TextStyle(
+                                        color: Color(0xFFF472B6),
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                  if (selectedRawMatId.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1F0A35),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: AttendanceFlowTheme.magenta.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: isLoadingRate
+                          ? const Row(
+                              children: [
+                                SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Color(0xFFF472B6),
+                                  ),
+                                ),
+                                SizedBox(width: 8),
+                                Text(
+                                  'FETCHING LATEST MARKET BILL RATE...',
+                                  style: TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            )
+                          : Text(
+                              latestRatePerPurchaseUnit != null
+                                  ? 'LATEST BILL (${latestBillDate.isNotEmpty ? latestBillDate : "RECENT"}): '
+                                      '${_fmtNum(latestBillQty ?? 0)} ${purchaseUnit.toUpperCase()} = '
+                                      '₹${_fmtNum(latestBillTotal ?? 0)} '
+                                      '(₹${latestRatePerPurchaseUnit!.toStringAsFixed(2)}/${purchaseUnit.toUpperCase()})'
+                                  : 'NO RECENT BILL RATE FOUND — ENTER COST MANUALLY',
+                              style: TextStyle(
+                                color: latestRatePerPurchaseUnit != null
+                                    ? const Color(0xFFF9A8D4)
+                                    : Colors.white70,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                    ),
+                  ],
                   const SizedBox(height: 10),
+                  // Single Row: Quantity + Unit + Cost
                   Row(
                     children: [
                       Expanded(
@@ -1566,59 +2367,112 @@ class _ProductRecipeDetailPageState extends State<ProductRecipeDetailPage>
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
-                          style: const TextStyle(color: Colors.white),
-                          decoration: _darkInputDeco('Quantity * (e.g. 500)'),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                          decoration: _darkInputDeco('QTY *'),
+                          onChanged: (_) => setModalState(() {
+                            manualCostEdited = false;
+                            recalculateAutoCost();
+                          }),
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 8),
                       Expanded(
-                        flex: 2,
+                        flex: 3,
                         child: DropdownButtonFormField<String>(
                           isExpanded: true,
                           initialValue: selectedUnit,
                           dropdownColor: const Color(0xFF230B38),
-                          style: const TextStyle(color: Colors.white),
-                          decoration: _darkInputDeco('Unit *'),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
+                          ),
+                          decoration: _darkInputDeco('UNIT *'),
                           items: _ingredientUnits
                               .map(
                                 (u) => DropdownMenuItem(
                                   value: u,
                                   child: Text(
-                                    u,
+                                    u.toUpperCase(),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.5,
+                                    ),
                                   ),
                                 ),
                               )
                               .toList(),
-                          onChanged: (v) =>
-                              setModalState(() => selectedUnit = v ?? 'g'),
+                          onChanged: (v) => setModalState(() {
+                            selectedUnit = v ?? 'g';
+                            manualCostEdited = false;
+                            recalculateAutoCost();
+                          }),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 3,
+                        child: TextField(
+                          controller: costCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                          decoration: _darkInputDeco('COST (₹)'),
+                          onChanged: (_) => setModalState(() {
+                            manualCostEdited = true;
+                            final q = double.tryParse(qtyCtrl.text.trim()) ?? 0;
+                            final tc = double.tryParse(costCtrl.text.trim()) ?? 0;
+                            computedUnitCost = q > 0 ? (tc / q) : 0;
+                          }),
                         ),
                       ),
                     ],
                   ),
+                  if (currentConvertedUnitRate != null) ...[
+                    const SizedBox(height: 5),
+                    Text(
+                      'AUTO UNIT RATE: ₹${currentConvertedUnitRate.toStringAsFixed(currentConvertedUnitRate < 1 ? 4 : 2)} / ${selectedUnit.toUpperCase()}',
+                      style: const TextStyle(
+                        color: Color(0xFFDDD6FE),
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ] else if (latestRatePerPurchaseUnit != null && purchaseUnit.isNotEmpty) ...[
+                    const SizedBox(height: 5),
+                    Text(
+                      'UNIT CONVERSION ${purchaseUnit.toUpperCase()} → ${selectedUnit.toUpperCase()} NOT DIRECT — CHECK COST',
+                      style: const TextStyle(
+                        color: Colors.amberAccent,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: unitCostCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          style: const TextStyle(color: Colors.white),
-                          decoration: _darkInputDeco('Cost / Unit (₹)'),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: noteCtrl,
-                          style: const TextStyle(color: Colors.white),
-                          decoration: _darkInputDeco('Note (Optional)'),
-                        ),
-                      ),
-                    ],
+                  // Separate Row: Notes
+                  TextField(
+                    controller: noteCtrl,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    decoration: _darkInputDeco('NOTE (OPTIONAL)'),
                   ),
                   const SizedBox(height: 14),
                   GlowingPrimaryButton(
@@ -1629,7 +2483,7 @@ class _ProductRecipeDetailPageState extends State<ProductRecipeDetailPage>
                     onPressed: () {
                       final n = nameCtrl.text.trim();
                       final q = double.tryParse(qtyCtrl.text.trim());
-                      final uc = double.tryParse(unitCostCtrl.text.trim()) ?? 0;
+                      final totalEntered = double.tryParse(costCtrl.text.trim()) ?? 0;
                       if (n.isEmpty || q == null || q <= 0) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
@@ -1640,14 +2494,17 @@ class _ProductRecipeDetailPageState extends State<ProductRecipeDetailPage>
                         );
                         return;
                       }
+                      final uc = q > 0
+                          ? double.parse((totalEntered / q).toStringAsFixed(4))
+                          : computedUnitCost;
                       final entry = <String, dynamic>{
                         if (selectedRawMatId.isNotEmpty)
                           'rawMaterial': selectedRawMatId,
-                        'name': n,
+                        'name': n.toUpperCase(),
                         'quantity': q,
                         'unit': selectedUnit,
                         'unitCost': uc,
-                        'totalCost': double.parse((q * uc).toStringAsFixed(2)),
+                        'totalCost': double.parse(totalEntered.toStringAsFixed(2)),
                         if (noteCtrl.text.trim().isNotEmpty)
                           'notes': noteCtrl.text.trim(),
                       };
@@ -2357,23 +3214,24 @@ class _ProductRecipeDetailPageState extends State<ProductRecipeDetailPage>
                             Expanded(
                               flex: 5,
                               child: Text(
-                                (ing['name'] ?? '').toString(),
+                                (ing['name'] ?? '').toString().toUpperCase(),
                                 style: const TextStyle(
                                   color: Color(0xFF210A3A),
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 15,
+                                  letterSpacing: 0.3,
                                 ),
                               ),
                             ),
                             Expanded(
                               flex: 3,
                               child: Text(
-                                '$q $u',
+                                '$q ${u.toUpperCase()}',
                                 textAlign: TextAlign.right,
                                 style: const TextStyle(
                                   color: Color(0xFF6A118E),
                                   fontWeight: FontWeight.w900,
-                                  fontSize: 13.5,
+                                  fontSize: 15,
                                 ),
                               ),
                             ),
