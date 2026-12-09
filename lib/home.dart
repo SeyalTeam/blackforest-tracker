@@ -2665,7 +2665,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
                 _buildChefGridItemWithBadge(
                   context,
-                  title: 'Product & SOP',
+                  title: 'Recipe Manager',
                   icon: Icons.restaurant_menu_rounded,
                   color: AttendanceFlowTheme.magenta,
                   onTap: () {
@@ -3387,7 +3387,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                     aspectRatio: 1.0,
                                     child: _buildChefGridItemWithBadge(
                                       context,
-                                      title: 'Product & SOP',
+                                      title: 'Recipe Manager',
                                       icon: Icons.restaurant_menu_rounded,
                                       color: AttendanceFlowTheme.magenta,
                                       onTap: () {

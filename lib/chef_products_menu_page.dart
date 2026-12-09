@@ -431,7 +431,7 @@ class _MyProductsMenuPageState extends State<MyProductsMenuPage> {
         foregroundColor: Colors.white,
         elevation: 0,
         title: const Text(
-          'Product & SOP',
+          'Recipe Manager',
           style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
         ),
         actions: [
