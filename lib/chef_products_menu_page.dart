@@ -1046,6 +1046,7 @@ class _AddNewProductSheetState extends State<_AddNewProductSheet> {
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: _selectedCatId.isNotEmpty ? _selectedCatId : null,
               dropdownColor: const Color(0xFF230B38),
               style: const TextStyle(color: Colors.white, fontSize: 14),
@@ -1058,7 +1059,11 @@ class _AddNewProductSheetState extends State<_AddNewProductSheet> {
                     : (widget.stockCatIds.contains(cid) ? 'Stock' : 'Menu');
                 return DropdownMenuItem(
                   value: cid,
-                  child: Text('$cname ($tag)'),
+                  child: Text(
+                    '$cname ($tag)',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 );
               }).toList(),
               onChanged: (val) => setState(() => _selectedCatId = val ?? ''),
@@ -1068,12 +1073,22 @@ class _AddNewProductSheetState extends State<_AddNewProductSheet> {
               children: [
                 Expanded(
                   child: DropdownButtonFormField<String>(
+                    isExpanded: true,
                     initialValue: _selectedUnit,
                     dropdownColor: const Color(0xFF230B38),
                     style: const TextStyle(color: Colors.white, fontSize: 14),
                     decoration: _darkInputDeco('Base Unit'),
                     items: _yieldUnits
-                        .map((u) => DropdownMenuItem(value: u, child: Text(u)))
+                        .map(
+                          (u) => DropdownMenuItem(
+                            value: u,
+                            child: Text(
+                              u,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
                         .toList(),
                     onChanged: (val) =>
                         setState(() => _selectedUnit = val ?? 'pcs'),
@@ -1494,6 +1509,7 @@ class _ProductRecipeDetailPageState extends State<ProductRecipeDetailPage>
                   const SizedBox(height: 12),
                   if (widget.rawMaterials.isNotEmpty) ...[
                     DropdownButtonFormField<String>(
+                      isExpanded: true,
                       initialValue:
                           selectedRawMatId.isNotEmpty ? selectedRawMatId : null,
                       dropdownColor: const Color(0xFF230B38),
@@ -1507,7 +1523,11 @@ class _ProductRecipeDetailPageState extends State<ProductRecipeDetailPage>
                         final u = (rm['unit'] ?? '').toString();
                         return DropdownMenuItem(
                           value: id,
-                          child: Text('$n ($u)'),
+                          child: Text(
+                            '$n ($u)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         );
                       }).toList(),
                       onChanged: (val) {
@@ -1554,6 +1574,7 @@ class _ProductRecipeDetailPageState extends State<ProductRecipeDetailPage>
                       Expanded(
                         flex: 2,
                         child: DropdownButtonFormField<String>(
+                          isExpanded: true,
                           initialValue: selectedUnit,
                           dropdownColor: const Color(0xFF230B38),
                           style: const TextStyle(color: Colors.white),
@@ -1562,7 +1583,11 @@ class _ProductRecipeDetailPageState extends State<ProductRecipeDetailPage>
                               .map(
                                 (u) => DropdownMenuItem(
                                   value: u,
-                                  child: Text(u),
+                                  child: Text(
+                                    u,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
                               )
                               .toList(),
@@ -2188,11 +2213,19 @@ class _ProductRecipeDetailPageState extends State<ProductRecipeDetailPage>
                     Expanded(
                       flex: 2,
                       child: DropdownButtonFormField<String>(
+                        isExpanded: true,
                         initialValue: _yieldUnit,
                         decoration: _lightInputDeco('Unit'),
                         items: _yieldUnits
                             .map(
-                              (u) => DropdownMenuItem(value: u, child: Text(u)),
+                              (u) => DropdownMenuItem(
+                                value: u,
+                                child: Text(
+                                  u,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                             )
                             .toList(),
                         onChanged: _isLockedStandard
