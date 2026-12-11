@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'api_service.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'raw_material_billing.dart';
 
 class RawMaterialBillingsListScreen extends StatefulWidget {
   const RawMaterialBillingsListScreen({super.key});
@@ -219,13 +220,16 @@ class _RawMaterialBillingsListScreenState extends State<RawMaterialBillingsListS
                                         ),
                                       ),
                                     ),
-                                    onTap: () {
-                                      Navigator.push(
+                                    onTap: () async {
+                                      final updated = await Navigator.push<bool>(
                                         context,
                                         MaterialPageRoute(
                                           builder: (context) => RawMaterialBillingDetailScreen(bill: bill),
                                         ),
                                       );
+                                      if (updated == true && mounted) {
+                                        _loadBillings();
+                                      }
                                     },
                                   ),
                                 );
@@ -368,12 +372,36 @@ class RawMaterialBillingDetailScreen extends StatelessWidget {
     final billCopyPhotoObj = bill['billCopyPhoto'];
     final deliveryPersonPhotoObj = bill['deliveryPersonPhoto'];
     final productsPhotoListObj = bill['productsPhoto'] as List? ?? [];
+    final verification = bill['verification'];
+    final isRejected = verification is Map &&
+        verification['overallStatus']?.toString().toLowerCase() == 'rejected';
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Bill Details'),
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
+        actions: [
+          if (isRejected)
+            TextButton.icon(
+              onPressed: () async {
+                final updated = await Navigator.push<bool>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => RawMaterialBillingPage(existingBill: bill),
+                  ),
+                );
+                if (updated == true && context.mounted) {
+                  Navigator.pop(context, true);
+                }
+              },
+              icon: const Icon(Icons.edit_note_rounded, color: Colors.amber),
+              label: const Text(
+                'Re-update',
+                style: TextStyle(color: Colors.amber, fontWeight: FontWeight.bold),
+              ),
+            ),
+        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16.0),
@@ -412,6 +440,11 @@ class RawMaterialBillingDetailScreen extends StatelessWidget {
               ],
             ),
             const Divider(height: 32),
+
+            if (verification is Map) ...[
+              _buildVerificationStatusCard(verification),
+              const SizedBox(height: 16),
+            ],
 
             // Dealer Card
             Card(
@@ -621,6 +654,123 @@ class RawMaterialBillingDetailScreen extends StatelessWidget {
                 }),
               ],
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _formatVerificationStepStatus(String? rawStatus) {
+    switch ((rawStatus ?? '').toLowerCase().trim()) {
+      case 'verified':
+      case 'approved':
+        return 'Approved';
+      case 'rejected':
+        return 'Rejected';
+      case 'skipped':
+        return 'Skipped';
+      case 'pending':
+      default:
+        return 'Pending';
+    }
+  }
+
+  Color _verificationStepColor(String label) {
+    switch (label) {
+      case 'Approved':
+        return const Color(0xFF047857);
+      case 'Rejected':
+        return const Color(0xFFDC2626);
+      case 'Skipped':
+        return const Color(0xFF4B5563);
+      case 'Pending':
+      default:
+        return const Color(0xFFB45309);
+    }
+  }
+
+  Widget _buildVerificationStatusCard(Map verification) {
+    final steps = const [
+      ['manager', 'Manager'],
+      ['watcher', 'Watcher'],
+      ['accountant', 'Accountant'],
+    ];
+
+    return Card(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      elevation: 2,
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.verified_user_outlined, color: Colors.teal),
+                SizedBox(width: 8),
+                Text(
+                  'Verification Status',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                ),
+              ],
+            ),
+            const Divider(height: 20),
+            ...steps.map((entry) {
+              final step = verification[entry[0]];
+              final rawStatus = step is Map ? step['status']?.toString() : null;
+              final statusLabel = _formatVerificationStepStatus(rawStatus);
+              final statusColor = _verificationStepColor(statusLabel);
+              final note = step is Map ? step['notes']?.toString().trim() : null;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          entry[1],
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                            color: Colors.black87,
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: statusColor.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: statusColor.withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: Text(
+                            statusLabel,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: statusColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (note != null && note.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        note,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: Colors.black54,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            }),
           ],
         ),
       ),

@@ -1983,34 +1983,50 @@ class RawMaterialDealerDetailScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final companyName = dealer['companyName'] ?? 'Unknown Company';
-    final address = dealer['address'] ?? '';
-    final phone = dealer['phoneNumber'] ?? '';
-    final email = dealer['email'] ?? '';
-    final notes = dealer['notes'] ?? '';
+    final companyName = dealer['companyName']?.toString() ?? 'Unknown Company';
+    final address = dealer['address']?.toString() ?? '';
+    final phone = dealer['phoneNumber']?.toString() ?? '';
+    final email = dealer['email']?.toString() ?? '';
+    final notes = dealer['notes']?.toString() ?? '';
 
     // Contact details
     final contactObj = dealer['contactPerson'];
-    final contactName = contactObj is Map ? contactObj['name'] : 'N/A';
-    final contactDesignation = contactObj is Map ? contactObj['designation'] : '';
-    final contactPhone = contactObj is Map ? contactObj['phone'] : '';
-    final contactEmail = contactObj is Map ? contactObj['email'] : '';
+    final contactName = contactObj is Map
+        ? (contactObj['name']?.toString() ?? 'N/A')
+        : 'N/A';
+    final contactDesignation = contactObj is Map
+        ? (contactObj['designation']?.toString() ?? '')
+        : '';
+    final contactPhone = contactObj is Map
+        ? (contactObj['phone']?.toString() ?? '')
+        : '';
+    final contactEmail = contactObj is Map
+        ? (contactObj['email']?.toString() ?? '')
+        : '';
 
     // Compliance details
-    final isGST = dealer['isGSTRegistered'] ?? false;
-    final gst = dealer['gst'] ?? '';
-    final pan = dealer['pan'] ?? '';
-    final fssai = dealer['fssai'] ?? '';
-    final aadhar = dealer['aadhar'] ?? '';
+    final isGST = dealer['isGSTRegistered'] == true;
+    final gst = dealer['gst']?.toString() ?? '';
+    final pan = dealer['pan']?.toString() ?? '';
+    final fssai = dealer['fssai']?.toString() ?? '';
+    final aadhar = dealer['aadhar']?.toString() ?? '';
 
     // Payment/Bank details
-    final hasBank = dealer['hasBankAccount'] ?? false;
-    final preferredPay = dealer['preferredPaymentMethod'] ?? '';
+    final hasBank = dealer['hasBankAccount'] == true;
+    final preferredPay = dealer['preferredPaymentMethod']?.toString() ?? '';
     final bankObj = dealer['bankDetails'];
-    final bankName = bankObj is Map ? bankObj['bankName'] : '';
-    final accountNum = bankObj is Map ? bankObj['accountNumber'] : '';
-    final ifsc = bankObj is Map ? bankObj['ifscCode'] : '';
-    final branch = bankObj is Map ? bankObj['branch'] : '';
+    final bankName = bankObj is Map
+        ? (bankObj['bankName']?.toString() ?? '')
+        : '';
+    final accountNum = bankObj is Map
+        ? (bankObj['accountNumber']?.toString() ?? '')
+        : '';
+    final ifsc = bankObj is Map
+        ? (bankObj['ifscCode']?.toString() ?? '')
+        : '';
+    final branch = bankObj is Map
+        ? (bankObj['branch']?.toString() ?? '')
+        : '';
 
     return Scaffold(
       backgroundColor: Colors.grey[50],
