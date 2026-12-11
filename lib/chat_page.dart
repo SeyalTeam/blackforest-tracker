@@ -1165,7 +1165,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   children: [
                     if (!isOutgoing) ...[
                       Text(
-                        resolveRoleAvatarName(_effectiveUserRole),
+                        _stringValue(message.metadata?['assistantName']) ??
+                            resolveRoleAvatarName(_effectiveUserRole),
                         style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.bold,
@@ -1174,14 +1175,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       ),
                       const SizedBox(height: 3),
                     ],
-                    Text(
-                      message.text,
-                      style: const TextStyle(
-                        fontSize: 14.5,
-                        color: Color(0xFF111B21),
-                        height: 1.3,
+                    if (message.messageType == 'report_rejection' &&
+                        message.metadata != null)
+                      _buildReportRejectionCard(message.metadata!)
+                    else
+                      Text(
+                        message.text,
+                        style: const TextStyle(
+                          fontSize: 14.5,
+                          color: Color(0xFF111B21),
+                          height: 1.3,
+                        ),
                       ),
-                    ),
                     const SizedBox(height: 4),
                     Row(
                       mainAxisSize: MainAxisSize.min,
@@ -1208,6 +1213,177 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           ],
         );
       },
+    );
+  }
+
+  Widget _buildReportRejectionCard(Map<String, dynamic> meta) {
+    final reportLabel = _stringValue(meta['reportLabel']) ?? 'Report';
+    final assistantName = _stringValue(meta['assistantName']) ?? '';
+    final billNumber = _stringValue(meta['billNumber']);
+    final amountDisplay = _stringValue(meta['amountDisplay']);
+    final location = _stringValue(meta['branchOrCompanyName']);
+    final dealerName = _stringValue(meta['dealerName']);
+    final itemSummary = _stringValue(meta['itemSummary']);
+    final rejectedByRole = _stringValue(meta['rejectedByRole']) ?? 'Verifier';
+    final rejectedByName = _stringValue(meta['rejectedByName']);
+    final rejectionNotes =
+        _stringValue(meta['rejectionNotes']) ?? 'No remarks provided.';
+    final billDateRaw = _stringValue(meta['billDate']);
+    final parsedBillDate = billDateRaw != null ? _parseDate(billDateRaw) : null;
+
+    return Container(
+      margin: const EdgeInsets.only(top: 2, bottom: 2),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF5F5),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFFCA5A5), width: 1.1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: const BoxDecoration(
+              color: Color(0xFFFEE2E2),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(9)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFDC2626),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: const Text(
+                    'REJECTED',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    reportLabel,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF991B1B),
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (assistantName.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFCE7F3),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      assistantName,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFBE185D),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+            child: Column(
+              children: [
+                if (billNumber != null)
+                  _rejectionInfoRow('Bill / Ref', '#$billNumber'),
+                if (amountDisplay != null)
+                  _rejectionInfoRow('Amount', amountDisplay, highlight: true),
+                if (location != null)
+                  _rejectionInfoRow('Location', location),
+                if (dealerName != null)
+                  _rejectionInfoRow('Dealer', dealerName),
+                if (itemSummary != null)
+                  _rejectionInfoRow('Item', itemSummary),
+                if (parsedBillDate != null)
+                  _rejectionInfoRow(
+                    'Bill Date',
+                    DateFormat('dd MMM yyyy').format(parsedBillDate.toLocal()),
+                  ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.fromLTRB(10, 7, 10, 8),
+            decoration: const BoxDecoration(
+              color: Color(0xFFFEF2F2),
+              border: Border(top: BorderSide(color: Color(0xFFFECACA))),
+              borderRadius: BorderRadius.vertical(bottom: Radius.circular(9)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  rejectedByName != null && rejectedByName.isNotEmpty
+                      ? 'Rejected by $rejectedByRole ($rejectedByName)'
+                      : 'Rejected by $rejectedByRole',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFB91C1C),
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  rejectionNotes,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: Color(0xFF1F2937),
+                    height: 1.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _rejectionInfoRow(String label, String value, {bool highlight = false}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 11.5,
+              color: Color(0xFF6B7280),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: highlight ? const Color(0xFFB45309) : const Color(0xFF111827),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1307,7 +1483,9 @@ class _CurrentChatUser {
     required this.role,
   });
 
-  bool get isEmployeeLinked => employeeId != null && employeeId!.isNotEmpty;
+  bool get isEmployeeLinked =>
+      (employeeId != null && employeeId!.isNotEmpty) ||
+      role.trim().toLowerCase() == 'branch';
 }
 
 class _MessageThreadSummary {
@@ -1347,6 +1525,9 @@ class _ChatMessage {
   final String threadId;
   final String? senderUserId;
   final String senderRole;
+  final String recipientAudience;
+  final String messageType;
+  final Map<String, dynamic>? metadata;
   final String text;
   final int seq;
   final DateTime createdAt;
@@ -1356,12 +1537,21 @@ class _ChatMessage {
     required this.threadId,
     this.senderUserId,
     required this.senderRole,
+    this.recipientAudience = '',
+    this.messageType = 'text',
+    this.metadata,
     required this.text,
     required this.seq,
     required this.createdAt,
   });
 
-  bool get isFromAdmin => senderRole == 'admin' || senderRole == 'superadmin';
+  bool get isFromAdmin =>
+      recipientAudience == 'staff' ||
+      senderRole == 'admin' ||
+      senderRole == 'superadmin' ||
+      senderRole == 'account' ||
+      senderRole == 'watcher' ||
+      senderRole == 'manager';
 
   static _ChatMessage? fromJson(dynamic json) {
     if (json is! Map<String, dynamic>) return null;
@@ -1370,10 +1560,17 @@ class _ChatMessage {
     final threadId = _relationshipId(json['thread']);
     final senderUserId = _relationshipId(json['senderUser']);
     final createdAt = _parseDate(json['createdAt']);
-    final text = _stringValue(json['text']);
+    final messageType = _stringValue(json['messageType']) ?? 'text';
+    final metadata = json['metadata'] is Map
+        ? Map<String, dynamic>.from(json['metadata'] as Map)
+        : null;
+    final text = _stringValue(json['text']) ?? '';
     final seq = _intValue(json['seq']) ?? 0;
 
-    if (id == null || threadId == null || createdAt == null || text == null) {
+    if (id == null ||
+        threadId == null ||
+        createdAt == null ||
+        (text.isEmpty && messageType != 'report_rejection')) {
       return null;
     }
 
@@ -1382,6 +1579,9 @@ class _ChatMessage {
       threadId: threadId,
       senderUserId: senderUserId,
       senderRole: _stringValue(json['senderRole']) ?? '',
+      recipientAudience: _stringValue(json['recipientAudience']) ?? '',
+      messageType: messageType,
+      metadata: metadata,
       text: text,
       seq: seq,
       createdAt: createdAt,
