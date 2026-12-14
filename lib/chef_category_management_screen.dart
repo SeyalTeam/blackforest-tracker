@@ -178,13 +178,30 @@ class _ChefCategoryManagementScreenState
         ? rawSaved.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toSet()
         : {};
 
-    // 4. Fetch All Chefs to map who else handles these categories
+    // 4. Fetch All Chefs to map who else in the SAME kitchen handles these categories
     final allChefs = await ApiService.instance.fetchChefs();
     final Map<String, List<String>> otherChefsMap = {};
 
     for (var cDoc in allChefs) {
       final chefId = (cDoc['id'] ?? cDoc['_id'])?.toString() ?? '';
       if (chefId == _userId) continue;
+
+      final rawChefKitchens = cDoc['kitchen'];
+      final List<String> chefKitchenIds = [];
+      if (rawChefKitchens is List) {
+        for (var k in rawChefKitchens) {
+          final kId = (k is Map ? (k['id'] ?? k['_id']) : k)?.toString().trim() ?? '';
+          if (kId.isNotEmpty) chefKitchenIds.add(kId);
+        }
+      } else if (rawChefKitchens is Map) {
+        final kId = (rawChefKitchens['id'] ?? rawChefKitchens['_id'])?.toString().trim() ?? '';
+        if (kId.isNotEmpty) chefKitchenIds.add(kId);
+      } else if (rawChefKitchens != null) {
+        final kId = rawChefKitchens.toString().trim();
+        if (kId.isNotEmpty) chefKitchenIds.add(kId);
+      }
+      if (!chefKitchenIds.contains(_activeKitchenId)) continue;
+
       final chefName = (cDoc['name'] ?? cDoc['username'] ?? 'Chef').toString();
       final cCats = (cDoc['categories'] as List?) ?? [];
       for (var cat in cCats) {
