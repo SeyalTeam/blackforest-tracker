@@ -248,18 +248,24 @@ class _LoginPageState extends State<LoginPage> {
       final rawInput = _branchController.text.trim();
       final emailToUse = rawInput.contains('@') ? rawInput : '$rawInput@bf.com';
 
+      final loginHeaders = <String, String>{
+        'Content-Type': 'application/json',
+        'x-private-ip': _privateIp ?? '',
+        'x-app-secret': 'bf_tracker_4b5c6d7e8f9a0b1c',
+        'x-app-key': 'bf_tracker_4b5c6d7e8f9a0b1c',
+        if (loginPosition != null) 'x-latitude': loginPosition.latitude.toString(),
+        if (loginPosition != null) 'x-longitude': loginPosition.longitude.toString(),
+      };
+
       var res = await http.post(
         Uri.parse('${ApiService.baseUrl}/users/login'),
-        headers: {
-          'Content-Type': 'application/json',
-          'x-private-ip': _privateIp ?? '',
-          'x-app-secret': 'bf_tracker_4b5c6d7e8f9a0b1c',
-          'x-app-key': 'bf_tracker_4b5c6d7e8f9a0b1c',
-        },
+        headers: loginHeaders,
         body: jsonEncode({
           'email': emailToUse,
           'password': _passwordController.text,
           'privateIp': _privateIp,
+          if (loginPosition != null) 'latitude': loginPosition.latitude,
+          if (loginPosition != null) 'longitude': loginPosition.longitude,
         }),
       ).timeout(const Duration(seconds: 40));
 
@@ -268,16 +274,13 @@ class _LoginPageState extends State<LoginPage> {
         try {
           final fallbackRes = await http.post(
             Uri.parse('${ApiService.baseUrl}/users/login'),
-            headers: {
-              'Content-Type': 'application/json',
-              'x-private-ip': _privateIp ?? '',
-              'x-app-secret': 'bf_tracker_4b5c6d7e8f9a0b1c',
-              'x-app-key': 'bf_tracker_4b5c6d7e8f9a0b1c',
-            },
+            headers: loginHeaders,
             body: jsonEncode({
               'email': rawInput,
               'password': _passwordController.text,
               'privateIp': _privateIp,
+              if (loginPosition != null) 'latitude': loginPosition.latitude,
+              if (loginPosition != null) 'longitude': loginPosition.longitude,
             }),
           ).timeout(const Duration(seconds: 40));
           if (fallbackRes.statusCode == 200) {
