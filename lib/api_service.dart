@@ -883,7 +883,8 @@ Future<List<dynamic>> fetchEmployees() async {
   Future<List<dynamic>> fetchChefs() async {
     try {
       final token = await _getToken();
-      final url = '$_baseUrl/users?where[role][equals]=chef&limit=1000&depth=1';
+      final url =
+          '$_baseUrl/users?where[or][0][role][equals]=chef&where[or][1][additionalRoles][in][0]=chef&limit=1000&depth=1';
 
       final res = await http.get(
         Uri.parse(url),

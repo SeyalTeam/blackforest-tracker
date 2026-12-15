@@ -72,6 +72,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   List<dynamic> _recentOrders = [];
   bool _isLoading = true;
   String _userRole = '';
+  List<String> _userAdditionalRoles = [];
+
+  bool _hasRole(String target) {
+    final normalizedTarget =
+        target.trim().replaceAll(' ', '').replaceAll('_', '').toLowerCase();
+    final normalizedPrimary =
+        _userRole.trim().replaceAll(' ', '').replaceAll('_', '').toLowerCase();
+    if (normalizedPrimary == normalizedTarget) return true;
+    return _userAdditionalRoles.any(
+      (r) =>
+          r.trim().replaceAll(' ', '').replaceAll('_', '').toLowerCase() ==
+          normalizedTarget,
+    );
+  }
   String _userName = '';
   String _userBranchName = '';
   bool _isKitchenEnabled = false;
@@ -160,30 +174,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final Set<String> _kitchenMediaHydrationInFlight = {};
   final Set<String> _kitchenMissingImageDebugLogged = {};
 
-  bool get _isStoreKeeper {
-    final normalized = _userRole.trim().replaceAll(' ', '').replaceAll('_', '').toLowerCase();
-    return normalized == 'storekeeper';
-  }
+  bool get _isStoreKeeper => _hasRole('storekeeper');
 
-  bool get _isChef {
-    final normalized = _userRole.trim().replaceAll(' ', '').replaceAll('_', '').toLowerCase();
-    return normalized == 'chef';
-  }
+  bool get _isChef => _hasRole('chef');
 
-  bool get _isManager {
-    final normalized = _userRole.trim().replaceAll(' ', '').replaceAll('_', '').toLowerCase();
-    return normalized == 'manager';
-  }
+  bool get _isManager => _hasRole('manager');
 
-  bool get _isWatcher {
-    final normalized = _userRole.trim().replaceAll(' ', '').replaceAll('_', '').toLowerCase();
-    return normalized == 'watcher';
-  }
+  bool get _isWatcher => _hasRole('watcher');
 
-  bool get _isAccountant {
-    final normalized = _userRole.trim().replaceAll(' ', '').replaceAll('_', '').toLowerCase();
-    return normalized == 'account' || normalized == 'accountant';
-  }
+  bool get _isAccountant => _hasRole('account') || _hasRole('accountant');
 
   Widget _buildStoreKeeperListItem(
     BuildContext context, {
@@ -432,6 +431,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _storage.read(key: 'userKitchenName'),
       _storage.read(key: 'userName'),
       _storage.read(key: 'branchName'),
+      _storage.read(key: 'userAdditionalRoles'),
     ]);
 
     final role = values[0];
@@ -446,6 +446,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final kName = values[10];
     String syncedName = (values[11] ?? '').trim();
     String syncedBranchName = (values[12] ?? '').trim();
+    List<String> syncedAdditionalRoles = (values[13] ?? '')
+        .split(',')
+        .map((r) => r.trim().toLowerCase())
+        .where((r) => r.isNotEmpty)
+        .toList();
 
     String syncedRole = role ?? '';
     String syncedIsKit = isKit ?? 'false';
@@ -462,13 +467,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (mounted && syncedRole.isNotEmpty) {
       setState(() {
         _userRole = syncedRole.toLowerCase();
+        _userAdditionalRoles = syncedAdditionalRoles;
         _userName = syncedName;
         _userBranchName = syncedBranchName;
         _userKitchenName = syncedKitchenName;
         _isKitchenEnabled = syncedIsKit == 'true';
         _isStockEnabled = syncedIsStk == 'true';
         _managerCompanyIds = syncedManagerCompanyIds;
-        if (_userRole == 'chef') {
+        if (_hasRole('chef')) {
           _stockTabSelected = 2;
           HomeScreen.activeStockTab = 2;
         }
@@ -481,6 +487,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (profile.isNotEmpty) {
         uId = (profile['id'] ?? profile['_id'])?.toString() ?? '';
         final profileRole = profile['role']?.toString().toLowerCase() ?? '';
+        final rawAdditionalRoles = profile['additionalRoles'];
+        final List<String> profileAdditionalRoles = rawAdditionalRoles is List
+            ? rawAdditionalRoles
+                .map((r) => r.toString().toLowerCase().trim())
+                .where((r) => r.isNotEmpty)
+                .toList()
+            : [];
+        final allProfileRoles = <String>{
+          if (profileRole.isNotEmpty) profileRole,
+          ...profileAdditionalRoles,
+        };
+        syncedAdditionalRoles = profileAdditionalRoles;
+        await _storage.write(
+          key: 'userAdditionalRoles',
+          value: profileAdditionalRoles.join(','),
+        );
         final profileName =
             (profile['name'] ?? profile['username'] ?? '').toString().trim();
         if (profileName.isNotEmpty) {
@@ -505,15 +527,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
         final profileIsKitchen = profile['isKitchen'] is bool
             ? profile['isKitchen'] as bool
-            : (profile['isKitchen'] == true || profileRole == 'kitchen');
+            : (profile['isKitchen'] == true || allProfileRoles.contains('kitchen'));
         final profileIsStock = profile['isStock'] is bool
             ? profile['isStock'] as bool
             : (profile['isStock'] == true ||
-                profileRole == 'chef' ||
-                profileRole == 'supervisor' ||
-                profileRole == 'manager' ||
-                profileRole == 'driver' ||
-                profileRole == 'factory');
+                allProfileRoles.contains('chef') ||
+                allProfileRoles.contains('supervisor') ||
+                allProfileRoles.contains('manager') ||
+                allProfileRoles.contains('driver') ||
+                allProfileRoles.contains('factory'));
 
         syncedRole = profileRole;
         syncedIsKit = profileIsKitchen.toString();
@@ -524,7 +546,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         await _storage.write(key: 'userIsKitchen', value: profileIsKitchen.toString());
         await _storage.write(key: 'userIsStock', value: profileIsStock.toString());
 
-        if (profileRole == 'manager') {
+        if (allProfileRoles.contains('manager')) {
           final rawCompanies = profile['manager_companies'];
           final companyIds = <String>[];
           if (rawCompanies is List) {
@@ -661,6 +683,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (mounted) {
       setState(() {
         _userRole = syncedRole.isNotEmpty ? syncedRole.toLowerCase() : (role?.toLowerCase() ?? '');
+        _userAdditionalRoles = syncedAdditionalRoles;
         if (syncedName.isNotEmpty) _userName = syncedName;
         if (syncedBranchName.isNotEmpty) _userBranchName = syncedBranchName;
         _userBranchId = bId ?? '';
@@ -672,7 +695,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _isKitchenEnabled = syncedIsKit == 'true';
         _isStockEnabled = syncedIsStk == 'true';
         _selectedDepartmentFilter = 'ALL';
-        if (_userRole == 'chef') {
+        if (_hasRole('chef')) {
           _stockTabSelected = 2;
           HomeScreen.activeStockTab = 2;
         }

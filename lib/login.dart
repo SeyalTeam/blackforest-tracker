@@ -313,15 +313,24 @@ class _LoginPageState extends State<LoginPage> {
         }
 
         final userRole = fullUser['role']?.toString().toLowerCase() ?? '';
+        final rawAdditionalRoles = fullUser['additionalRoles'];
+        final List<String> additionalRoles = rawAdditionalRoles is List
+            ? rawAdditionalRoles
+                .map((r) => r.toString().toLowerCase().trim())
+                .where((r) => r.isNotEmpty)
+                .toList()
+            : [];
+        final allRoles = <String>{if (userRole.isNotEmpty) userRole, ...additionalRoles};
         final userName = fullUser['name']?.toString() ?? '';
         final userId = (fullUser['id'] ?? fullUser['_id'])?.toString() ?? '';
 
         debugPrint(
-          'DEBUG: Login attempt. Role: $userRole, Name: $userName, ID: $userId',
+          'DEBUG: Login attempt. Role: $userRole, Additional: $additionalRoles, Name: $userName, ID: $userId',
         );
 
-        // Block factory, admin, and superadmin roles from logging into Tracker App
-        if (userRole == 'factory' || userRole == 'admin' || userRole == 'superadmin') {
+        // Block factory, admin, and superadmin roles from logging into Tracker App (unless they also have an allowed secondary role)
+        final isBlockedPrimary = userRole == 'factory' || userRole == 'admin' || userRole == 'superadmin';
+        if (isBlockedPrimary && additionalRoles.isEmpty) {
           if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -335,7 +344,9 @@ class _LoginPageState extends State<LoginPage> {
         }
 
         // Watcher and Account roles do not require branch geofence circle to login
-        final isExemptFromGeofence = userRole == 'watcher' || userRole == 'account' || userRole == 'accountant';
+        final isExemptFromGeofence = allRoles.contains('watcher') ||
+            allRoles.contains('account') ||
+            allRoles.contains('accountant');
 
         if (!isExemptFromGeofence) {
           if (!mounted) return;
@@ -374,10 +385,11 @@ class _LoginPageState extends State<LoginPage> {
 
         final bool isKitchen = hasKitchenFlag
             ? (fullUser['isKitchen'] as bool)
-            : (userRole == 'kitchen' || userRole == 'chef');
+            : (allRoles.contains('kitchen') || allRoles.contains('chef'));
         final bool isStock = hasStockFlag
             ? (fullUser['isStock'] as bool)
-            : (['supervisor', 'manager', 'driver'].contains(userRole) || (userRole == 'chef' && !hasKitchenFlag));
+            : (allRoles.any((r) => ['supervisor', 'manager', 'driver'].contains(r)) ||
+                (allRoles.contains('chef') && !hasKitchenFlag));
 
         await storage.write(key: 'isLoggedIn', value: 'true');
         await prefs.setString('isLoggedIn', 'true');
@@ -388,6 +400,8 @@ class _LoginPageState extends State<LoginPage> {
         await prefs.setString('userId', userId);
         await storage.write(key: 'userRole', value: userRole);
         await prefs.setString('userRole', userRole);
+        await storage.write(key: 'userAdditionalRoles', value: additionalRoles.join(','));
+        await prefs.setStringList('userAdditionalRoles', additionalRoles);
         await storage.write(key: 'userName', value: userName);
         await prefs.setString('userName', userName);
         await storage.write(key: 'userIsKitchen', value: isKitchen.toString());
@@ -396,7 +410,7 @@ class _LoginPageState extends State<LoginPage> {
         await prefs.setString('userIsStock', isStock.toString());
 
           // Extract manager_companies (for manager role)
-          if (userRole == 'manager') {
+          if (allRoles.contains('manager')) {
             final rawCompanies = fullUser['manager_companies'];
             final companyIds = <String>[];
             if (rawCompanies is List) {
@@ -473,7 +487,7 @@ class _LoginPageState extends State<LoginPage> {
           }
           
 
-          if (isKitchen || userRole == 'chef') {
+          if (isKitchen || allRoles.contains('chef')) {
             final kitchenObj = fullUser['kitchen'];
 
             // Extract Kitchen ID and Categories
@@ -558,7 +572,7 @@ class _LoginPageState extends State<LoginPage> {
             );
           }
 
-          if (isStock || userRole == 'chef' || userRole == 'supervisor') {
+          if (isStock || allRoles.contains('chef') || allRoles.contains('supervisor')) {
             // Extract Stock Order Categories
             final userStockCats = fullUser['stockCategories'] as List?;
             final List<String> stockCategoryIds = [];
