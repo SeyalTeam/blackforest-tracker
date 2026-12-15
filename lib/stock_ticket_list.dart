@@ -10,6 +10,7 @@ import 'review_list.dart';
 import 'smooth_navigation.dart';
 import 'home.dart';
 import 'chat_page.dart';
+import 'stock_invoice_helper.dart';
 
 class StockTicketListScreen extends StatefulWidget {
   const StockTicketListScreen({super.key});
@@ -1072,13 +1073,73 @@ class _StockTicketListScreenState extends State<StockTicketListScreen> {
                           style: const TextStyle(fontSize: 12),
                         ),
                       const SizedBox(height: 4),
-                      Text(
-                        'Inv: $invoiceNo',
-                        style: const TextStyle(
-                          color: Colors.grey,
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                        ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Inv: $invoiceNo',
+                            style: const TextStyle(
+                              color: Colors.grey,
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          if (_userRole == 'supervisor' ||
+                              _userRole == 'manager') ...[
+                            const SizedBox(width: 8),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(6),
+                              onTap: () {
+                                final bId = (order['branch'] is Map
+                                        ? (order['branch']['id'] ??
+                                            order['branch']['_id'])
+                                        : null)
+                                    ?.toString();
+                                final bName = (order['branch'] is Map
+                                        ? order['branch']['name']
+                                        : null)
+                                    ?.toString();
+                                StockInvoiceHelper.openInvoiceActionsSheet(
+                                  context,
+                                  invoiceNumber: invoiceNo.toString(),
+                                  branchId: bId,
+                                  branchName: bName,
+                                  fromDate: dDate ?? cDate,
+                                  toDate: dDate ?? cDate,
+                                );
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF0F172A),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.receipt_long,
+                                      color: Colors.white,
+                                      size: 12,
+                                    ),
+                                    SizedBox(width: 3),
+                                    Text(
+                                      'Invoice',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ],
                   ),

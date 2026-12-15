@@ -423,8 +423,8 @@ class _LoginPageState extends State<LoginPage> {
             debugPrint('DEBUG: Manager company IDs stored: $companyIds');
           }
 
-          // Extract Branch ID and Name for ALL roles (crucial for notifications filtering)
-          final branchObj = fullUser['branch'];
+          // Extract Branch ID and Name for ALL roles (prefer lastLoginBranch from GPS/login context)
+          final branchObj = fullUser['lastLoginBranch'] ?? fullUser['branch'];
           final kitchenBranches = fullUser['kitchenBranches'] as List?;
           var bId = (branchObj is Map ? (branchObj['id'] ?? branchObj['_id']) : branchObj)?.toString() ?? '';
           var bName = (branchObj is Map ? branchObj['name'] : null)?.toString() ?? '';
@@ -561,6 +561,8 @@ class _LoginPageState extends State<LoginPage> {
             await storage.write(key: 'userKitchenId', value: kitchenId);
             if (kitchenName.isNotEmpty) {
               await storage.write(key: 'userKitchenName', value: kitchenName);
+            } else {
+              await storage.delete(key: 'userKitchenName');
             }
             await storage.write(
               key: 'userKitchenCategoryIds',
