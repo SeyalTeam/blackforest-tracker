@@ -30,8 +30,10 @@ class _ChefCategoryManagementScreenState
   String _errorMessage = '';
 
   String _userId = '';
+  String _activeBranchId = '';
   String _activeKitchenId = '';
   String _activeKitchenName = '';
+  List<Map<String, dynamic>> _branchKitchens = [];
 
   List<Map<String, dynamic>> _allCategories = [];
   Set<String> _selectedCategoryIds = {};
@@ -80,7 +82,8 @@ class _ChefCategoryManagementScreenState
   }
 
   Future<void> _loadKitchenModeData() async {
-    // 1. Resolve Kitchen ID & Name
+    // 1. Resolve Branch ID, Kitchen ID & Name
+    String bId = (await _storage.read(key: 'userBranchId'))?.trim() ?? '';
     String kId = widget.kitchenId?.trim() ?? '';
     String kName = widget.kitchenName?.trim() ?? '';
 
@@ -91,13 +94,21 @@ class _ChefCategoryManagementScreenState
       kName = (await _storage.read(key: 'userKitchenName'))?.trim() ?? '';
     }
 
-    if (kId.isEmpty || _userId.isEmpty) {
+    if (bId.isEmpty || kId.isEmpty || _userId.isEmpty) {
       try {
         final profile = await ApiService.instance.fetchUserProfile();
         if (_userId.isEmpty) {
           _userId = (profile['id'] ?? profile['_id'])?.toString() ?? '';
           if (_userId.isNotEmpty) {
             await _storage.write(key: 'userId', value: _userId);
+          }
+        }
+        if (bId.isEmpty) {
+          final bObj = profile['lastLoginBranch'] ?? profile['branch'];
+          bId = (bObj is Map ? (bObj['id'] ?? bObj['_id']) : bObj)?.toString().trim() ?? '';
+          if (bId.isEmpty && profile['kitchenBranches'] is List && (profile['kitchenBranches'] as List).isNotEmpty) {
+            final firstKb = (profile['kitchenBranches'] as List).first;
+            bId = (firstKb is Map ? (firstKb['id'] ?? firstKb['_id']) : firstKb)?.toString().trim() ?? '';
           }
         }
         if (kId.isEmpty) {
@@ -126,25 +137,110 @@ class _ChefCategoryManagementScreenState
       }
     }
 
+    _activeBranchId = bId;
+
+    // 2. Fetch available kitchens for the active branch so the chef can select/switch kitchen
+    List<Map<String, dynamic>> branchKitchens = [];
+    try {
+      final allKitchens = await ApiService.instance.fetchKitchens();
+      for (final k in allKitchens) {
+        if (k is! Map) continue;
+        final mapK = Map<String, dynamic>.from(k);
+        if (_activeBranchId.isEmpty) {
+          branchKitchens.add(mapK);
+        } else {
+          final kBranches = (mapK['branches'] as List?) ?? [];
+          final matchesBranch = kBranches.any((b) {
+            final id = (b is Map ? (b['id'] ?? b['_id']) : b)?.toString().trim() ?? '';
+            return id == _activeBranchId;
+          });
+          if (matchesBranch) {
+            branchKitchens.add(mapK);
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Failed to fetch kitchens for branch $_activeBranchId: $e');
+    }
+
+    _branchKitchens = branchKitchens;
+
+    // Validate current kitchen against branch kitchens; auto-select if only 1 kitchen exists
+    if (_branchKitchens.isNotEmpty) {
+      final matching = _branchKitchens.where((k) {
+        final id = (k['id'] ?? k['_id'])?.toString().trim() ?? '';
+        return id == kId;
+      }).toList();
+
+      if (matching.isNotEmpty) {
+        kName = (matching.first['name'] ?? kName).toString();
+      } else if (_branchKitchens.length == 1) {
+        kId = (_branchKitchens.first['id'] ?? _branchKitchens.first['_id'])?.toString().trim() ?? '';
+        kName = (_branchKitchens.first['name'] ?? '').toString();
+      } else {
+        kId = '';
+        kName = '';
+      }
+    }
+
     _activeKitchenId = kId;
     _activeKitchenName = kName;
 
     if (_activeKitchenId.isEmpty) {
-      if (mounted) {
-        setState(() {
-          _errorMessage =
-              'No kitchen is assigned to your profile. Please contact an administrator.';
-          _isLoading = false;
-        });
+      if (_branchKitchens.isEmpty) {
+        if (mounted) {
+          setState(() {
+            _errorMessage =
+                'No kitchen is configured for this branch. Please contact an administrator.';
+            _isLoading = false;
+          });
+        }
+      } else {
+        if (mounted) {
+          setState(() {
+            _allCategories = [];
+            _selectedCategoryIds = {};
+            _categoryToOtherChefsMap = {};
+            _isLoading = false;
+          });
+        }
       }
       return;
     }
+
+    await _loadCategoriesForActiveKitchen();
+  }
+
+  Future<void> _selectKitchen(String kitchenId, String kitchenName) async {
+    if (kitchenId == _activeKitchenId) return;
+    setState(() {
+      _activeKitchenId = kitchenId;
+      _activeKitchenName = kitchenName;
+      _selectedCategoryIds = {};
+      _isLoading = true;
+      _errorMessage = '';
+    });
+    try {
+      await _loadCategoriesForActiveKitchen();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = e.toString().replaceFirst('Exception: ', '');
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _loadCategoriesForActiveKitchen() async {
+    String kName = _activeKitchenName;
 
     // 2. Fetch Kitchen Details to get its assigned categories
     final kitchenDetails =
         await ApiService.instance.fetchKitchenDetails(_activeKitchenId);
     if (kName.isEmpty && kitchenDetails['name'] != null) {
-      _activeKitchenName = kitchenDetails['name'].toString();
+      kName = kitchenDetails['name'].toString();
+      _activeKitchenName = kName;
     }
 
     final rawKitchenCats = (kitchenDetails['categories'] as List?) ?? [];
@@ -334,6 +430,7 @@ class _ChefCategoryManagementScreenState
         );
 
         await _storage.write(key: 'userKitchenId', value: _activeKitchenId);
+        await _storage.write(key: 'userKitchenName', value: _activeKitchenName);
         await _storage.write(key: 'userKitchenCategoryIds', value: selectedList.join(','));
 
         // Resolve names for profile & headers
@@ -503,12 +600,31 @@ class _ChefCategoryManagementScreenState
               ? _buildErrorView(primaryColor)
               : Column(
                   children: [
-                    _buildHeaderBanner(primaryColor),
-                    _buildSearchBar(),
+                    if (isKitchen && _branchKitchens.isNotEmpty)
+                      _buildKitchenSelector(primaryColor),
+                    if (_activeKitchenId.isNotEmpty) ...[
+                      _buildHeaderBanner(primaryColor),
+                      _buildSearchBar(),
+                    ],
                     Expanded(
-                      child: filteredCategories.isEmpty
-                          ? _buildEmptyState()
-                          : ListView(
+                      child: _activeKitchenId.isEmpty && isKitchen
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24.0),
+                                child: Text(
+                                  'Select your kitchen above to view and choose categories.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: Colors.grey.shade700,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            )
+                          : filteredCategories.isEmpty
+                              ? _buildEmptyState()
+                              : ListView(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 16,
                                 vertical: 12,
@@ -624,6 +740,41 @@ class _ChefCategoryManagementScreenState
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildKitchenSelector(Color primaryColor) {
+    return Container(
+      width: double.infinity,
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+      child: DropdownButtonFormField<String>(
+        initialValue: _activeKitchenId.isNotEmpty ? _activeKitchenId : null,
+        decoration: InputDecoration(
+          labelText: 'Select Kitchen',
+          prefixIcon: Icon(Icons.kitchen_rounded, color: primaryColor),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        ),
+        hint: const Text('Choose your kitchen'),
+        items: _branchKitchens.map((k) {
+          final id = (k['id'] ?? k['_id'])?.toString().trim() ?? '';
+          final name = (k['name'] ?? 'Kitchen').toString();
+          return DropdownMenuItem<String>(
+            value: id,
+            child: Text(name, overflow: TextOverflow.ellipsis),
+          );
+        }).toList(),
+        onChanged: (val) {
+          if (val == null || val.isEmpty) return;
+          final matched = _branchKitchens.firstWhere(
+            (k) => ((k['id'] ?? k['_id'])?.toString().trim() ?? '') == val,
+            orElse: () => <String, dynamic>{},
+          );
+          final name = (matched['name'] ?? '').toString();
+          _selectKitchen(val, name);
+        },
       ),
     );
   }
