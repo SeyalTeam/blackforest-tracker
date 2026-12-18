@@ -227,12 +227,19 @@ class _RankCardPageState extends State<RankCardPage> {
               if (cat == 'call_speed' || cat == 'billing' || cat == 'billing_table' || cat == 'billing_counter' || cat == 'hygiene') {
                 return false;
               }
-              // If not kitchen assigned, do not show kitchen SLA or kitchen volume
-              if (!currentIsKitchen && (cat == 'kot_time' || cat == 'chef_kitchen_volume')) {
+              // If not kitchen assigned, do not show kitchen SLA, kitchen volume, reviews, or new products
+              if (!currentIsKitchen &&
+                  (cat == 'kot_time' ||
+                      cat == 'chef_kitchen_volume' ||
+                      cat == 'reviews' ||
+                      cat == 'chef_new_products')) {
                 return false;
               }
-              // If not stock assigned, do not show stock fulfillment or stock volume
-              if (!currentIsStock && (cat == 'chef_stock_fulfillment' || cat == 'chef_stock_volume')) {
+              // If not stock assigned, do not show stock fulfillment, stock volume, or stock time SLA
+              if (!currentIsStock &&
+                  (cat == 'chef_stock_fulfillment' ||
+                      cat == 'chef_stock_volume' ||
+                      cat == 'chef_stock_time')) {
                 return false;
               }
               return true;
@@ -438,7 +445,7 @@ class _RankCardPageState extends State<RankCardPage> {
           'ratingLabel': counterScore >= 95 ? '🌟 Star Contributor' : '🟢 Target Met',
           'summary': '₹${NumberFormat.decimalPattern('en_IN').format(counterRevenue)} from $counterBills counter bills • $counterAchPercent% benchmark',
         },
-      if (isChefRole && _isKitchen)
+      if (isChefRole && _isKitchen) ...[
         {
           'id': 'rule-chef-kitchen-volume',
           'title': '🍳 Kitchen Order Production Output SLA',
@@ -448,6 +455,25 @@ class _RankCardPageState extends State<RankCardPage> {
           'ratingLabel': '🟢 Target Met',
           'summary': '${isToday ? '8' : isWeek ? '36' : '142'} dishes prepared • ₹${NumberFormat.decimalPattern('en_IN').format(isToday ? 2800 : isWeek ? 12500 : 54000)} output',
         },
+        {
+          'id': 'rule-reviews',
+          'title': '💬 Customer Product Reviews (Positive/Negative)',
+          'category': 'reviews',
+          'maxMarks': 100,
+          'score': 94,
+          'ratingLabel': '🌟 Guest Delight (Positive)',
+          'summary': '${isToday ? '4' : isWeek ? '18' : '64'} positive / 1 negative',
+        },
+        {
+          'id': 'rule-chef-new-products',
+          'title': '🆕 New Product Introduction & Reach',
+          'category': 'chef_new_products',
+          'maxMarks': 100,
+          'score': 82,
+          'ratingLabel': '🟢 Strong Reach',
+          'summary': '2 products introduced • ₹${NumberFormat.decimalPattern('en_IN').format(isToday ? 650 : isWeek ? 3200 : 7800)} reach',
+        },
+      ],
       if (isChefRole && _isStock) ...[
         {
           'id': 'rule-chef-stock-fulfillment',
@@ -466,6 +492,35 @@ class _RankCardPageState extends State<RankCardPage> {
           'score': chefStockVolScore,
           'ratingLabel': '🟢 Target Met',
           'summary': '₹${NumberFormat.decimalPattern('en_IN').format(isToday ? 3200 : isWeek ? 16400 : 68000)} dispatched across ${isToday ? '2' : isWeek ? '10' : '42'} orders',
+        },
+        {
+          'id': 'rule-chef-stock-time',
+          'title': '⏰ Stock Order Confirm Time SLA (≤ 10:00)',
+          'category': 'chef_stock_time',
+          'maxMarks': 100,
+          'score': 92,
+          'ratingLabel': '🟢 Good Dispatch SLA',
+          'summary': '${isToday ? '11/12' : isWeek ? '46/50' : '184/200'} confirmed ≤ 10:00 IST',
+        },
+      ],
+      if (isChefRole && (_isKitchen || _isStock)) ...[
+        {
+          'id': 'rule-chef-raw-material-usage',
+          'title': '🥣 Raw Material Usage & Recipe Variance',
+          'category': 'chef_raw_material_usage',
+          'maxMarks': 100,
+          'score': 94,
+          'ratingLabel': '🌟 Optimal / Zero Waste',
+          'summary': 'Within scaled recipe requirement',
+        },
+        {
+          'id': 'rule-return-orders',
+          'title': '↩️ Return Order Value Deduction SLA',
+          'category': 'return_orders',
+          'maxMarks': 100,
+          'score': 96,
+          'ratingLabel': '🟢 Minimal Returns (≤2%)',
+          'summary': '4% return deduction (-4 pts)',
         },
       ],
     ];

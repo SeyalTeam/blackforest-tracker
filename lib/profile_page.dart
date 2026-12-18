@@ -29,6 +29,7 @@ import 'home.dart';
 import 'attendance_flow_pages.dart';
 import 'app_grid_settings.dart';
 import 'accountant_printer_settings_page.dart';
+import 'app_update_service.dart';
 
 class ProfilePage extends StatefulWidget {
   final bool isLockedForAttendance;
@@ -1750,8 +1751,71 @@ class _ProfilePageState extends State<ProfilePage> {
       _isProcessingPunch = true;
     });
 
+    // Mandatory Task Completion Gate before Punch Out:
+    // If employee has pending non-random tasks, open DailyTasksPage so they
+    // complete all tasks first, then return and tap Punch Out again.
+    try {
+      final tasksRes = await ApiService.instance.fetchMyDailyTasks();
+      if (tasksRes['success'] == true && tasksRes['tasks'] is List) {
+        final nonRandomTasks = (tasksRes['tasks'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .where(
+              (t) =>
+                  (t['frequency']?.toString() ?? '').toLowerCase().trim() !=
+                  'random',
+            )
+            .toList();
+
+        final pendingTasks = nonRandomTasks.where((t) {
+          final status = t['status']?.toString().toLowerCase().trim();
+          final hasStatus = status != null && status.isNotEmpty;
+          final completedFlag = t['completed'] == true;
+          return !hasStatus && !completedFlag;
+        }).toList();
+
+        if (pendingTasks.isNotEmpty) {
+          if (mounted) {
+            setState(() {
+              _isProcessingPunch = false;
+            });
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'You have ${pendingTasks.length} pending task(s)! Complete them first, then tap Punch Out again.',
+                ),
+                backgroundColor: const Color(0xFFEA580C),
+                duration: const Duration(seconds: 4),
+              ),
+            );
+            await Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => DailyTasksPage(
+                  attendanceId: _attendanceDocId,
+                  isMandatoryPunchOutGate: true,
+                ),
+              ),
+            );
+            await _fetchAttendance();
+            await _fetchDailyTasks();
+          }
+          return;
+        }
+      }
+    } catch (e) {
+      debugPrint('Error checking pending tasks before punch out: $e');
+    }
+
     final token = await _storage.read(key: 'token');
-    if (token == null) return;
+    if (token == null) {
+      if (mounted) {
+        setState(() {
+          _isProcessingPunch = false;
+        });
+      }
+      return;
+    }
 
     try {
       final updatedActivities = List.from(_rawActivities);
@@ -1784,12 +1848,33 @@ class _ProfilePageState extends State<ProfilePage> {
       );
 
       if (response.statusCode == 200) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Successfully punched out!')),
-        );
+        // Also officially mark work as completed once all tasks are done & manual punch-out succeeds
+        if (_workStatus != 'completed') {
+          try {
+            final cwRes = await ApiService.instance.completeWork(
+              attendanceId: _attendanceDocId,
+            );
+            if (cwRes['success'] == true && mounted) {
+              setState(() {
+                _workStatus = 'completed';
+                _workCompletedTime = DateTime.now();
+              });
+            }
+          } catch (cwErr) {
+            debugPrint('completeWork after punch-out error: $cwErr');
+          }
+        }
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('All tasks verified & successfully punched out!'),
+            ),
+          );
+        }
         await AttendanceManager.setPunchedInState(false);
         await _fetchEmployeeProfile();
         await _fetchAttendance();
+        await _fetchDailyTasks();
         _autoPunchInFired = false;
         _lastPunchOutType = 'manual';
         await _storage.write(key: 'lastPunchOutType', value: 'manual');
@@ -3402,6 +3487,59 @@ class _ProfilePageState extends State<ProfilePage> {
                     color: const Color(0xFF230B38),
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
+                      color: AttendanceFlowTheme.pinkGlow.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: ListTile(
+                    leading: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEC4899).withValues(alpha: 0.22),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(
+                        Icons.system_update_rounded,
+                        color: Color(0xFFF472B6),
+                        size: 20,
+                      ),
+                    ),
+                    title: const Text(
+                      'App Update',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14.5,
+                      ),
+                    ),
+                    subtitle: FutureBuilder<InstalledAppVersion>(
+                      future: AppUpdateService.instance.getInstalledVersion(),
+                      builder: (context, snapshot) {
+                        final versionText = snapshot.data?.displayLabel ?? 'Checking...';
+                        return Text(
+                          'Installed: $versionText • Tap to check',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.65),
+                            fontSize: 12,
+                          ),
+                        );
+                      },
+                    ),
+                    trailing: Icon(
+                      Icons.chevron_right_rounded,
+                      color: Colors.white.withValues(alpha: 0.7),
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      AppUpdateService.instance.showUpdateDialog(context);
+                    },
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF230B38),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
                       color: Colors.white.withValues(alpha: 0.14),
                     ),
                   ),
@@ -4459,6 +4597,11 @@ class _ProfilePageState extends State<ProfilePage> {
                           ),
                         ],
                       ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.settings_rounded, color: Colors.white70),
+                      tooltip: 'Settings',
+                      onPressed: _showRoleSettingsBottomSheet,
                     ),
                     IconButton(
                       icon: _isLoggingOut
