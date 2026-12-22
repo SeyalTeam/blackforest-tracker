@@ -122,7 +122,7 @@ String _resolveImageUrl(dynamic product) {
       if (raw.isNotEmpty) {
         return raw.startsWith('http')
             ? raw
-            : 'https://blackforest.vseyal.com$raw';
+            : 'https://bfc.theblackforestcakes.com$raw';
       }
     }
   }

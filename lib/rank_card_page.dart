@@ -213,39 +213,41 @@ class _RankCardPageState extends State<RankCardPage> {
             merged['rule7CounterBilling'] = fallback['rule7CounterBilling'];
           }
 
-          // Handle dynamic rules list from server
+          // Render rules 100% dynamically from backend whenever server returned rules.
+          // Only fall back to local role/assignment filtering when using offline demo rules.
           final resRules = (res['rules'] as List<dynamic>?) ?? [];
-          final rawRules = resRules.isNotEmpty ? resRules : ((fallback['rules'] as List<dynamic>?) ?? []);
-
-          // Strictly filter rules based on role and assignment (Kitchen vs Stock vs Both)
-          final isChefRole = _employeeRole.toLowerCase() == 'chef' || _employeeRole.toLowerCase() == 'kitchen';
-          if (isChefRole) {
-            merged['rules'] = rawRules.where((r) {
-              if (r is! Map) return true;
-              final cat = (r['category'] ?? '').toString();
-              // Exclude waiter-only, cashier-only, and front-of-house hygiene/grooming rules for chefs
-              if (cat == 'call_speed' || cat == 'billing' || cat == 'billing_table' || cat == 'billing_counter' || cat == 'hygiene') {
-                return false;
-              }
-              // If not kitchen assigned, do not show kitchen SLA, kitchen volume, reviews, or new products
-              if (!currentIsKitchen &&
-                  (cat == 'kot_time' ||
-                      cat == 'chef_kitchen_volume' ||
-                      cat == 'reviews' ||
-                      cat == 'chef_new_products')) {
-                return false;
-              }
-              // If not stock assigned, do not show stock fulfillment, stock volume, or stock time SLA
-              if (!currentIsStock &&
-                  (cat == 'chef_stock_fulfillment' ||
-                      cat == 'chef_stock_volume' ||
-                      cat == 'chef_stock_time')) {
-                return false;
-              }
-              return true;
-            }).toList();
+          if (resRules.isNotEmpty) {
+            merged['rules'] = resRules;
           } else {
-            merged['rules'] = rawRules;
+            final rawRules = (fallback['rules'] as List<dynamic>?) ?? [];
+            final isChefRole = _employeeRole.toLowerCase() == 'chef' || _employeeRole.toLowerCase() == 'kitchen';
+            if (isChefRole) {
+              merged['rules'] = rawRules.where((r) {
+                if (r is! Map) return true;
+                final cat = (r['category'] ?? '').toString();
+                if (cat == 'call_speed' || cat == 'billing' || cat == 'billing_table' || cat == 'billing_counter' || cat == 'hygiene') {
+                  return false;
+                }
+                if (!currentIsKitchen &&
+                    (cat == 'kot_time' ||
+                        cat == 'chef_kitchen_volume' ||
+                        cat == 'chef_kitchen_qty' ||
+                        cat == 'reviews' ||
+                        cat == 'chef_new_products')) {
+                  return false;
+                }
+                if (!currentIsStock &&
+                    (cat == 'chef_stock_fulfillment' ||
+                        cat == 'chef_stock_volume' ||
+                        cat == 'chef_stock_qty' ||
+                        cat == 'chef_stock_time')) {
+                  return false;
+                }
+                return true;
+              }).toList();
+            } else {
+              merged['rules'] = rawRules;
+            }
           }
 
           // Safeguard scope rankings if server returned empty or missing scopes
@@ -376,7 +378,7 @@ class _RankCardPageState extends State<RankCardPage> {
       if (isWaiterRole)
         {
           'id': 'rule-call-speed',
-          'title': '🚨 Waiter Call Response Speed SLA (< 30s)',
+          'title': '🚨 Waiter Call Response Speed (< 30s)',
           'category': 'call_speed',
           'maxMarks': 100,
           'score': callScore,
@@ -418,17 +420,17 @@ class _RankCardPageState extends State<RankCardPage> {
       if (isWaiterRole || (isChefRole && _isKitchen) || isSupervisorRole)
         {
           'id': 'rule-kot-time',
-          'title': isChefRole ? '⏱️ Kitchen KOT Timing SLA (< 5m)' : '⏱️ KOT Timing SLA',
+          'title': isChefRole ? '⏱️ Kitchen KOT Timing (< 5m)' : '⏱️ KOT Timing',
           'category': 'kot_time',
           'maxMarks': 100,
           'score': kotScore,
           'ratingLabel': '🟢 Fast Table Delivery (< 5m)',
-          'summary': '$onTimeCount/$totalItems delivered < 5m ($onTimeRatePercent% SLA adherence)',
+          'summary': '$onTimeCount/$totalItems delivered < 5m ($onTimeRatePercent% on-time rate)',
         },
       if (isWaiterRole)
         {
           'id': 'rule-billing-table',
-          'title': '🍽️ Table Order Billing & Revenue SLA',
+          'title': '🍽️ Table Order Billing & Revenue',
           'category': 'billing_table',
           'maxMarks': 100,
           'score': tableScore,
@@ -438,7 +440,7 @@ class _RankCardPageState extends State<RankCardPage> {
       if (isWaiterRole || isCashierRole)
         {
           'id': 'rule-billing-counter',
-          'title': '🛍️ Counter Bill (Non-Table KOT) Revenue SLA',
+          'title': '🛍️ Counter Bill (Non-Table KOT) Revenue',
           'category': 'billing_counter',
           'maxMarks': 100,
           'score': counterScore,
@@ -448,12 +450,21 @@ class _RankCardPageState extends State<RankCardPage> {
       if (isChefRole && _isKitchen) ...[
         {
           'id': 'rule-chef-kitchen-volume',
-          'title': '🍳 Kitchen Order Production Output SLA',
+          'title': '🍳 Kitchen Order Production Value (₹)',
           'category': 'chef_kitchen_volume',
           'maxMarks': 100,
           'score': chefKitchenScore,
-          'ratingLabel': '🟢 Target Met',
-          'summary': '${isToday ? '8' : isWeek ? '36' : '142'} dishes prepared • ₹${NumberFormat.decimalPattern('en_IN').format(isToday ? 2800 : isWeek ? 12500 : 54000)} output',
+          'ratingLabel': '🟢 Production Target Met',
+          'summary': '₹${NumberFormat.decimalPattern('en_IN').format(isToday ? 2800 : isWeek ? 12500 : 54000)} value prepared',
+        },
+        {
+          'id': 'rule-chef-kitchen-qty',
+          'title': '🍽️ Kitchen Order Production Volume (Qty)',
+          'category': 'chef_kitchen_qty',
+          'maxMarks': 100,
+          'score': chefKitchenScore,
+          'ratingLabel': '🟢 Volume Target Met',
+          'summary': '${isToday ? '8' : isWeek ? '36' : '142'} qty prepared',
         },
         {
           'id': 'rule-reviews',
@@ -477,7 +488,7 @@ class _RankCardPageState extends State<RankCardPage> {
       if (isChefRole && _isStock) ...[
         {
           'id': 'rule-chef-stock-fulfillment',
-          'title': '📦 Stock Order Fulfillment SLA',
+          'title': '📦 Stock Order Fulfillment',
           'category': 'chef_stock_fulfillment',
           'maxMarks': 100,
           'score': chefStockFulfillScore,
@@ -486,28 +497,46 @@ class _RankCardPageState extends State<RankCardPage> {
         },
         {
           'id': 'rule-chef-stock-volume',
-          'title': '🚚 Stock Order Production Volume SLA',
+          'title': '💰 Stock Order Production Value (₹)',
           'category': 'chef_stock_volume',
           'maxMarks': 100,
           'score': chefStockVolScore,
-          'ratingLabel': '🟢 Target Met',
+          'ratingLabel': '🟢 Production Target Met',
           'summary': '₹${NumberFormat.decimalPattern('en_IN').format(isToday ? 3200 : isWeek ? 16400 : 68000)} dispatched across ${isToday ? '2' : isWeek ? '10' : '42'} orders',
         },
         {
+          'id': 'rule-chef-stock-qty',
+          'title': '📦 Stock Order Production Volume (Units)',
+          'category': 'chef_stock_qty',
+          'maxMarks': 100,
+          'score': chefStockVolScore,
+          'ratingLabel': '🟢 Unit Volume Met',
+          'summary': '${isToday ? '15' : isWeek ? '72' : '290'} units dispatched across ${isToday ? '2' : isWeek ? '10' : '42'} orders',
+        },
+        {
           'id': 'rule-chef-stock-time',
-          'title': '⏰ Stock Order Confirm Time SLA (≤ 10:00)',
+          'title': '⏰ Stock Order Confirm Time (≤ 10:00)',
           'category': 'chef_stock_time',
           'maxMarks': 100,
           'score': 92,
-          'ratingLabel': '🟢 Good Dispatch SLA',
+          'ratingLabel': '🟢 Good Dispatch Speed',
           'summary': '${isToday ? '11/12' : isWeek ? '46/50' : '184/200'} confirmed ≤ 10:00 IST',
         },
       ],
       if (isChefRole && (_isKitchen || _isStock)) ...[
         {
           'id': 'rule-chef-raw-material-usage',
-          'title': '🥣 Raw Material Usage & Recipe Variance',
+          'title': '🥣 Raw Material Usage (Request vs Issued)',
           'category': 'chef_raw_material_usage',
+          'maxMarks': 100,
+          'score': 96,
+          'ratingLabel': '🌟 Exact Request vs Issue Match',
+          'summary': 'Requested vs store-issued quantities aligned',
+        },
+        {
+          'id': 'rule-chef-recipe-variance',
+          'title': '📐 Recipe Variance (Actual vs Scaled Recipe)',
+          'category': 'chef_recipe_variance',
           'maxMarks': 100,
           'score': 94,
           'ratingLabel': '🌟 Optimal / Zero Waste',
@@ -515,7 +544,7 @@ class _RankCardPageState extends State<RankCardPage> {
         },
         {
           'id': 'rule-return-orders',
-          'title': '↩️ Return Order Value Deduction SLA',
+          'title': '↩️ Return Order Value Deduction',
           'category': 'return_orders',
           'maxMarks': 100,
           'score': 96,
@@ -544,7 +573,7 @@ class _RankCardPageState extends State<RankCardPage> {
     } else if (avg < 65) {
       grade = 'Grade C';
       gradeTag = '🚨 Needs Improvement';
-      recommendation = 'Performance is below acceptable SLA thresholds. Immediate counseling required.';
+      recommendation = 'Performance is below acceptable target thresholds. Immediate counseling required.';
     }
 
     String gradeFor(int s) => s >= 90 ? 'Grade A+' : s >= 80 ? 'Grade A' : s >= 65 ? 'Grade B' : 'Grade C';
@@ -718,7 +747,7 @@ class _RankCardPageState extends State<RankCardPage> {
       'rank': bUserRank,
       'totalRanked': bRanked.length,
       'rule1CallSpeed': {
-        'ruleTitle': '🚨 Waiter Call Response Speed SLA (< 30s)',
+        'ruleTitle': '🚨 Waiter Call Response Speed (< 30s)',
         'score': callScore,
         'totalCalls': totalCalls,
         'avgResponseSeconds': avgSpeed,
@@ -754,7 +783,7 @@ class _RankCardPageState extends State<RankCardPage> {
         'ratingLabel': '🟢 High Accuracy',
       },
       'rule5KotTime': {
-        'ruleTitle': '⏱️ Waiter KOT Table Delivery SLA',
+        'ruleTitle': '⏱️ Waiter KOT Table Delivery Time',
         'score': kotScore,
         'totalItems': totalItems,
         'onTimeCount': onTimeCount,
@@ -764,7 +793,7 @@ class _RankCardPageState extends State<RankCardPage> {
         'ratingLabel': '🟢 Fast Table Delivery (< 5m)',
       },
       'rule6TableBilling': {
-        'ruleTitle': '🍽️ Table Order Billing & Revenue SLA',
+        'ruleTitle': '🍽️ Table Order Billing & Revenue',
         'score': tableScore,
         'totalBills': tableBills,
         'totalRevenue': tableRevenue,
@@ -774,7 +803,7 @@ class _RankCardPageState extends State<RankCardPage> {
         'ratingLabel': tableScore >= 95 ? '🌟 Star Contributor' : '🟢 Target Met',
       },
       'rule7CounterBilling': {
-        'ruleTitle': '🛍️ Counter Bill (Non-Table KOT) Revenue SLA',
+        'ruleTitle': '🛍️ Counter Bill (Non-Table KOT) Revenue',
         'score': counterScore,
         'totalBills': counterBills,
         'totalRevenue': counterRevenue,
@@ -1524,6 +1553,7 @@ class _RankCardPageState extends State<RankCardPage> {
               final score = item['score'] as int;
               final maxMarks = item['maxMarks'] as int;
               final color = item['color'] as Color;
+              final summary = (item['summary'] ?? '').toString();
 
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1536,6 +1566,17 @@ class _RankCardPageState extends State<RankCardPage> {
                       color: Color(0xFF1E293B),
                     ),
                   ),
+                  if (summary.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      summary,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 6),
                   Row(
                     children: [
@@ -1614,18 +1655,26 @@ class _RankCardPageState extends State<RankCardPage> {
     return rules.map((r) {
       final map = r is Map ? r : <String, dynamic>{};
       final rawTitle = (map['title'] ?? '').toString();
-      // Remove leading emojis and clean up for readable title
+      // Remove leading emojis and strip legacy SLA label if cached rule titles had it
       final cleanTitle = rawTitle
           .replaceAll(RegExp(r'^[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\s]+', unicode: true), '')
+          .replaceAll(RegExp(r'\bSLA\b', caseSensitive: false), '')
+          .replaceAll(RegExp(r'\s{2,}'), ' ')
           .trim();
       final score = ((map['score'] as num?) ?? 0).round();
       final maxMarks = ((map['maxMarks'] as num?) ?? 100).round();
       final percent = maxMarks > 0 ? ((score / maxMarks) * 100).round() : score;
+      final summaryText = (map['summary'] ?? map['ratingLabel'] ?? '')
+          .toString()
+          .replaceAll(RegExp(r'\bSLA\b', caseSensitive: false), '')
+          .replaceAll(RegExp(r'\s{2,}'), ' ')
+          .trim();
       return {
         'title': cleanTitle.isNotEmpty ? cleanTitle : rawTitle,
         'score': score,
         'maxMarks': maxMarks,
         'color': getBarColor(percent),
+        'summary': summaryText,
       };
     }).toList();
   }

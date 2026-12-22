@@ -15,7 +15,7 @@ class ApiService {
   ApiService._internal();
   static ApiService get instance => _instance;
 
-  static const String _baseUrl = 'https://blackforest.vseyal.com/api';
+  static const String _baseUrl = 'https://bfc.theblackforestcakes.com/api';
   static String get baseUrl => _baseUrl;
   static const storage = FlutterSecureStorage();
 
@@ -3066,7 +3066,7 @@ Future<List<dynamic>> fetchEmployees() async {
             'x-app-key': 'bf_pos_9f8d7e6c5b4a3210',
             if (token != null) 'Authorization': 'Bearer $token',
           },
-        );
+        ).timeout(const Duration(seconds: 15));
         if (res.statusCode == 200) {
           final data = jsonDecode(res.body);
           if (data is Map<String, dynamic>) {
@@ -3378,6 +3378,35 @@ Future<List<dynamic>> fetchEmployees() async {
     }
     final decoded = jsonDecode(res.body);
     return Map<String, dynamic>.from(decoded);
+  }
+
+  Future<Map<String, dynamic>> fetchChefTargets({
+    String mode = 'all',
+    List<String>? categoryIds,
+  }) async {
+    final token = await _getToken();
+    final qp = <String, String>{
+      'mode': mode,
+      if (categoryIds != null && categoryIds.isNotEmpty)
+        'categoryIds': categoryIds.where((e) => e.trim().isNotEmpty).join(','),
+    };
+    final uri = Uri.parse('$_baseUrl/reports/chef-targets').replace(
+      queryParameters: qp,
+    );
+    try {
+      final res = await http
+          .get(uri, headers: _apiHeaders(token))
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map<String, dynamic>) {
+          return decoded;
+        }
+      }
+    } catch (e) {
+      debugPrint('fetchChefTargets error: $e');
+    }
+    return {'success': false, 'items': <dynamic>[]};
   }
 }
 

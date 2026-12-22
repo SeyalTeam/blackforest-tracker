@@ -11,6 +11,7 @@ import 'tracker_realtime_service.dart';
 import 'tracker_contact_book_page.dart';
 import 'profile_page.dart';
 import 'attendance_manager.dart';
+import 'app_update_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -112,6 +113,10 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     super.didChangeAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
       TrackerRealtimeService.instance.connect();
+      final navContext = _navigatorKey.currentContext;
+      if (navContext != null) {
+        AppUpdateService.instance.checkOnStartup(navContext);
+      }
     }
   }
 
@@ -156,6 +161,12 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       if (loggedIn) {
         TrackerRealtimeService.instance.connect();
       }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final navContext = _navigatorKey.currentContext;
+        if (navContext != null) {
+          AppUpdateService.instance.checkOnStartup(navContext);
+        }
+      });
     }
   }
 

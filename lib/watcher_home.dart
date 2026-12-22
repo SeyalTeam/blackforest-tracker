@@ -11,6 +11,7 @@ import 'smooth_navigation.dart';
 import 'watcher_report_detail.dart';
 import 'watcher_upload_page.dart';
 import 'tracker_contact_book_page.dart';
+import 'rank_card_page.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Watcher Footer
@@ -312,6 +313,18 @@ class _WatcherHomeState extends State<WatcherHome> {
           ),
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.speed_rounded, color: Color(0xFFFDE047)),
+            tooltip: 'My Score / Report Card',
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const RankCardPage(),
+                ),
+              );
+            },
+          ),
           IconButton(
             icon: const Icon(Icons.call_rounded, color: Color(0xFF4ADE80)),
             tooltip: 'Live Contacts & Call History',

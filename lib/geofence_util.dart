@@ -55,6 +55,8 @@ class GeofenceUtil {
   /// Can be called from any background or foreground service without a BuildContext.
   static Future<GeofenceResult> checkLocationAndGeofence({
     Position? existingPosition,
+    bool forceRefresh = false,
+    bool highAccuracyOnly = false,
   }) async {
     bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) {
@@ -92,6 +94,12 @@ class GeofenceUtil {
     }
 
     Position? position = existingPosition;
+    if (position != null) {
+      final posAgeSecs = DateTime.now().difference(position.timestamp).inSeconds;
+      if (posAgeSecs > 45 || highAccuracyOnly) {
+        position = null;
+      }
+    }
     if (position == null) {
       try {
         // First try high accuracy GPS fix
@@ -101,27 +109,29 @@ class GeofenceUtil {
           ),
         ).timeout(const Duration(seconds: 6));
       } catch (e) {
-        debugPrint('GeofenceUtil getCurrentPosition high accuracy failed/timeout: $e. Trying medium...');
-        try {
-          position = await Geolocator.getCurrentPosition(
-            locationSettings: const LocationSettings(
-              accuracy: LocationAccuracy.medium,
-            ),
-          ).timeout(const Duration(seconds: 4));
-        } catch (_) {
+        debugPrint('GeofenceUtil getCurrentPosition high accuracy failed/timeout (highAccuracyOnly=$highAccuracyOnly): $e');
+        if (!highAccuracyOnly) {
           try {
-            final last = await Geolocator.getLastKnownPosition();
-            if (last != null && last.timestamp != null) {
-              final age = DateTime.now().difference(last.timestamp);
-              // Only accept last known if it was recorded within last 2 minutes
-              if (age.inMinutes < 2) {
-                position = last;
-                debugPrint('GeofenceUtil: Using recent lastKnownPosition (${age.inSeconds}s old).');
-              } else {
-                debugPrint('GeofenceUtil: Ignoring stale lastKnownPosition (${age.inMinutes}m old).');
+            position = await Geolocator.getCurrentPosition(
+              locationSettings: const LocationSettings(
+                accuracy: LocationAccuracy.medium,
+              ),
+            ).timeout(const Duration(seconds: 4));
+          } catch (_) {
+            try {
+              final last = await Geolocator.getLastKnownPosition();
+              if (last != null) {
+                final age = DateTime.now().difference(last.timestamp);
+                // Only accept last known if it was recorded within last 90 seconds
+                if (age.inSeconds < 90) {
+                  position = last;
+                  debugPrint('GeofenceUtil: Using recent lastKnownPosition (${age.inSeconds}s old).');
+                } else {
+                  debugPrint('GeofenceUtil: Ignoring stale lastKnownPosition (${age.inMinutes}m old).');
+                }
               }
-            }
-          } catch (_) {}
+            } catch (_) {}
+          }
         }
       }
     }
@@ -142,8 +152,9 @@ class GeofenceUtil {
     try {
       Map<String, dynamic>? data;
       final now = DateTime.now();
-      // Use cached settings if fetched within last 10 minutes
-      if (_cachedBranchGeoSettings != null &&
+      // Use cached settings if fetched within last 10 minutes (unless forceRefresh)
+      if (!forceRefresh &&
+          _cachedBranchGeoSettings != null &&
           _lastBranchSettingsFetch != null &&
           now.difference(_lastBranchSettingsFetch!).inMinutes < 10) {
         data = _cachedBranchGeoSettings;
@@ -256,8 +267,10 @@ class GeofenceUtil {
           );
         }
 
-        // Only confirm outside if all branches are beyond exitRadius AND GPS accuracy is reliable (<= 100m)
-        final bool confirmedOutside = allOutside && (position.accuracy <= 100.0);
+        // Only confirm outside if all branches are beyond exitRadius AND GPS accuracy is reliable
+        final double maxOutsideAccuracy = highAccuracyOnly ? 50.0 : 65.0;
+        final bool confirmedOutside =
+            allOutside && (position.accuracy <= maxOutsideAccuracy);
 
         debugPrint(
             'GeofenceUtil: OUTSIDE evaluation -> isInside: false, isOutside: $confirmedOutside, nearest: ${nearestDistance.toStringAsFixed(1)}m, accuracy: ${position.accuracy.toStringAsFixed(1)}m');

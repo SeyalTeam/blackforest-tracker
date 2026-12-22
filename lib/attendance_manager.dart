@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api_service.dart';
+import 'driver_route_tracker.dart';
 import 'geofence_util.dart';
 
 class AttendanceManager {
@@ -68,6 +69,12 @@ class AttendanceManager {
         'isPunchedIn': punchedIn,
         'timestamp': DateTime.now().toIso8601String(),
       });
+    }
+
+    if (punchedIn) {
+      unawaited(DriverRouteTracker.instance.startTrackingIfDriver());
+    } else {
+      unawaited(DriverRouteTracker.instance.stopTracking(notifyServer: true));
     }
   }
 
@@ -205,6 +212,7 @@ class AttendanceManager {
   static bool _isExecuting = false;
   static DateTime? _lastActionTime;
   static int _consecutiveOutsideTicks = 0;
+  static DateTime? _firstOutsideDetectedAt;
   static int _consecutiveInsideTicks = 0;
 
   /// Starts the app-wide foreground geofence watcher that runs every 15-20 seconds
@@ -235,7 +243,9 @@ class AttendanceManager {
     _foregroundTimer?.cancel();
     _foregroundTimer = null;
     _consecutiveOutsideTicks = 0;
+    _firstOutsideDetectedAt = null;
     _consecutiveInsideTicks = 0;
+    unawaited(DriverRouteTracker.instance.stopTracking(notifyServer: true));
   }
 
   /// Immediately triggers a check and auto-punch-in / auto-punch-out evaluation.
@@ -265,6 +275,8 @@ class AttendanceManager {
         // Watchers work from home and are exempt from branch geofence auto punch-in / auto punch-out
         return;
       }
+
+      final isDriver = await DriverRouteTracker.instance.hasDriverRole();
 
       // 1. Check GPS position & Geofence
       final geo = await GeofenceUtil.checkLocationAndGeofence();
@@ -417,13 +429,28 @@ class AttendanceManager {
       if (activeSession != null) {
         _consecutiveInsideTicks = 0;
 
+        // Drivers travel outside the branch on delivery routes: record live route pings
+        // and exempt them from branch geofence auto punch-out while on duty.
+        if (isDriver) {
+          _consecutiveOutsideTicks = 0;
+          _firstOutsideDetectedAt = null;
+          unawaited(DriverRouteTracker.instance.startTrackingIfDriver());
+          unawaited(DriverRouteTracker.instance.pingFromPositionIfDriver(position));
+          return;
+        }
+
         if (isOutside) {
+          _firstOutsideDetectedAt ??= now;
           _consecutiveOutsideTicks++;
+          final outsideSecs = now.difference(_firstOutsideDetectedAt!).inSeconds;
           debugPrint(
-            'AttendanceManager: Outside tick $_consecutiveOutsideTicks/3 (accuracy: ${position.accuracy.toStringAsFixed(1)}m, dist: ${geo.distance?.toStringAsFixed(1)}m)',
+            'AttendanceManager: Outside tick $_consecutiveOutsideTicks/3 (${outsideSecs}s continuous, accuracy: ${position.accuracy.toStringAsFixed(1)}m, dist: ${geo.distance?.toStringAsFixed(1)}m)',
           );
 
-          if (_consecutiveOutsideTicks >= 3) {
+          const int requiredTicks = 3;
+          const int minContinuousOutsideSecs = 120;
+          if (_consecutiveOutsideTicks >= requiredTicks &&
+              outsideSecs >= minContinuousOutsideSecs) {
             // Check minimum active session duration: do not auto punch-out a session that started < 2 minutes ago
             // unless user is verified far away (> 500m)
             final punchInStr = activeSession['punchIn']?.toString() ?? '';
@@ -439,6 +466,27 @@ class AttendanceManager {
             if (_lastActionTime != null &&
                 now.difference(_lastActionTime!).inSeconds < 90) {
               debugPrint('AttendanceManager: Auto punch-out debounced (action cooldown).');
+              return;
+            }
+
+            // Fresh high-accuracy GPS re-verification before committing punch-out
+            final verifyGeo = await GeofenceUtil.checkLocationAndGeofence(
+              forceRefresh: true,
+              highAccuracyOnly: true,
+            );
+            if (verifyGeo.isInside) {
+              debugPrint(
+                'AttendanceManager: High-accuracy re-verify showed user INSIDE branch — aborting auto punch-out.',
+              );
+              _consecutiveOutsideTicks = 0;
+              _firstOutsideDetectedAt = null;
+              _consecutiveInsideTicks = 1;
+              return;
+            }
+            if (verifyGeo.hasError || !verifyGeo.isOutside) {
+              debugPrint(
+                'AttendanceManager: High-accuracy re-verify inconclusive (acc=${verifyGeo.accuracy?.toStringAsFixed(1)}m) — holding auto punch-out.',
+              );
               return;
             }
 
@@ -462,6 +510,7 @@ class AttendanceManager {
               debugPrint('AttendanceManager: Auto punch-out SUCCESS!');
               _lastActionTime = now;
               _consecutiveOutsideTicks = 0;
+              _firstOutsideDetectedAt = null;
               _consecutiveInsideTicks = 0;
               await _storage.write(key: 'lastPunchOutType', value: 'auto');
               unawaited(setPunchedInState(false));
@@ -490,12 +539,14 @@ class AttendanceManager {
             debugPrint('AttendanceManager: User confirmed inside/buffer zone. Resetting outside ticks.');
           }
           _consecutiveOutsideTicks = 0;
+          _firstOutsideDetectedAt = null;
         }
       }
 
       // ── 6. AUTO PUNCH IN EVALUATION ───────────────────────────────────────
       else {
         _consecutiveOutsideTicks = 0;
+        _firstOutsideDetectedAt = null;
         // User rule: First attendance of the day MUST be manual with a selfie.
         // Auto punch-in only proceeds IF today already has a session that ended via AUTO punch-out.
         final shouldAutoPunchIn = docId != null &&

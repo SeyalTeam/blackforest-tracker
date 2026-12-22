@@ -44,7 +44,9 @@ import 'chef_products_menu_page.dart';
 import 'app_grid_settings.dart';
 import 'accountant_cashdrawer_page.dart';
 import 'attendance_flow_pages.dart';
+import 'chef_targets_page.dart';
 import 'daily_tasks_page.dart';
+import 'rank_card_page.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -66,6 +68,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _reviewCount = 0;
   int _chatUnreadCount = 0;
   int _pendingProdRequestsCount = 0;
+  int _chefTargetCount = 0;
   List<Map<String, dynamic>> _departments = [];
   List<Map<String, dynamic>> _branches = [];
   String _selectedDepartmentFilter = 'ALL';
@@ -273,6 +276,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               );
             }
           : null,
+      onReportTap: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => const RankCardPage(),
+          ),
+        );
+      },
     );
   }
 
@@ -391,6 +402,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _fetchCounts(),
       _fetchReviewsCount(),
       _fetchChatUnreadCount(),
+      if (_isChef) _fetchChefTargetCount(),
       if (_isStoreKeeper) _fetchPendingProductionRequestsCount(),
     ]);
 
@@ -579,7 +591,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           if (rawPhotoUrl != null && rawPhotoUrl.isNotEmpty) {
             final resolved = rawPhotoUrl.startsWith('http')
                 ? rawPhotoUrl
-                : 'https://blackforest.vseyal.com$rawPhotoUrl';
+                : 'https://bfc.theblackforestcakes.com$rawPhotoUrl';
             if (mounted) {
               setState(() {
                 _profilePhotoUrl = resolved;
@@ -2390,6 +2402,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _fetchChefTargetCount() async {
+    try {
+      final mode = _activeModule == 'KITCHEN'
+          ? 'kitchen'
+          : (_isStockEnabled ? 'stock' : 'all');
+      final cats = mode == 'kitchen'
+          ? _userKitchenCategoryIds
+          : mode == 'stock'
+              ? _userStockCategoryIds
+              : {..._userStockCategoryIds, ..._userKitchenCategoryIds}.toList();
+      final res = await ApiService.instance.fetchChefTargets(
+        mode: mode,
+        categoryIds: cats,
+      );
+      final items = (res['items'] as List<dynamic>?) ?? const [];
+      if (mounted) {
+        setState(() {
+          _chefTargetCount = items.length;
+        });
+      }
+    } catch (_) {}
+  }
+
   Future<void> _fetchDepartments() async {
     try {
       final docs = await ApiService.instance.fetchDepartments();
@@ -2705,6 +2740,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     );
                   },
                   badgeCount: 0,
+                ),
+                _buildChefGridItemWithBadge(
+                  context,
+                  title: 'Target',
+                  icon: Icons.track_changes_rounded,
+                  color: Colors.amber.shade700,
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => ChefTargetsPage(
+                          mode: 'stock',
+                          categoryIds: _userStockCategoryIds,
+                        ),
+                      ),
+                    ).then((_) => _fetchChefTargetCount());
+                  },
+                  badgeCount: _chefTargetCount,
                 ),
               ],
             ),
@@ -3358,84 +3411,92 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           ],
                         ),
                         const SizedBox(height: 12),
-                        Row(
+                        GridView.count(
+                          crossAxisCount:
+                              MediaQuery.of(context).size.width > 600 ? 5 : 3,
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          crossAxisSpacing: 12,
+                          mainAxisSpacing: 12,
+                          childAspectRatio: 0.95,
                           children: [
-                            Expanded(
-                              child: AspectRatio(
-                              aspectRatio: 1.0,
-                              child: _buildChefGridItemWithBadge(
-                                context,
-                                title: 'Stock',
-                                icon: Icons.inventory_2_rounded,
-                                color: Colors.orange,
-                                onTap: () {
-                                  _showKitchenStockProducts();
-                                },
-                                badgeCount: _stockCount,
-                              ),
+                            _buildChefGridItemWithBadge(
+                              context,
+                              title: 'Stock',
+                              icon: Icons.inventory_2_rounded,
+                              color: Colors.orange,
+                              onTap: () {
+                                _showKitchenStockProducts();
+                              },
+                              badgeCount: _stockCount,
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: AspectRatio(
-                              aspectRatio: 1.0,
-                              child: _buildChefGridItemWithBadge(
+                            _buildChefGridItemWithBadge(
+                              context,
+                              title: 'KOT Category',
+                              icon: Icons.category_rounded,
+                              color: Colors.indigo,
+                              onTap: () async {
+                                final updated = await Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) =>
+                                        ChefCategoryManagementScreen(
+                                      mode: ChefCategoryMode.kitchen,
+                                      kitchenId: _userKitchenId,
+                                      kitchenName: _userKitchenName,
+                                    ),
+                                  ),
+                                );
+                                if (updated == true) {
+                                  await _fetchUserRole();
+                                  _fetchKitchenOrders();
+                                  _fetchChefTargetCount();
+                                }
+                              },
+                              badgeCount: _userKitchenCategoryIds.length,
+                            ),
+                            if (_isChef)
+                              _buildChefGridItemWithBadge(
                                 context,
-                                title: 'KOT Category',
-                                icon: Icons.category_rounded,
-                                color: Colors.indigo,
-                                onTap: () async {
-                                  final updated = await Navigator.push(
+                                title: 'Recipe Manager',
+                                icon: Icons.restaurant_menu_rounded,
+                                color: AttendanceFlowTheme.magenta,
+                                onTap: () {
+                                  Navigator.push(
                                     context,
                                     MaterialPageRoute(
-                                      builder: (context) => ChefCategoryManagementScreen(
-                                        mode: ChefCategoryMode.kitchen,
-                                        kitchenId: _userKitchenId,
-                                        kitchenName: _userKitchenName,
+                                      builder: (context) => MyProductsMenuPage(
+                                        userRole: _userRole,
+                                        kitchenCategoryIds:
+                                            _userKitchenCategoryIds,
+                                        stockCategoryIds: _userStockCategoryIds,
                                       ),
                                     ),
                                   );
-                                  if (updated == true) {
-                                    await _fetchUserRole();
-                                    _fetchKitchenOrders();
-                                  }
                                 },
-                                badgeCount: _userKitchenCategoryIds.length,
+                                badgeCount: 0,
                               ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _isChef
-                                ? AspectRatio(
-                                    aspectRatio: 1.0,
-                                    child: _buildChefGridItemWithBadge(
-                                      context,
-                                      title: 'Recipe Manager',
-                                      icon: Icons.restaurant_menu_rounded,
-                                      color: AttendanceFlowTheme.magenta,
-                                      onTap: () {
-                                        Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (context) =>
-                                                MyProductsMenuPage(
-                                              userRole: _userRole,
-                                              kitchenCategoryIds:
-                                                  _userKitchenCategoryIds,
-                                              stockCategoryIds:
-                                                  _userStockCategoryIds,
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                      badgeCount: 0,
+                            if (_isChef)
+                              _buildChefGridItemWithBadge(
+                                context,
+                                title: 'Target',
+                                icon: Icons.track_changes_rounded,
+                                color: Colors.amber.shade700,
+                                onTap: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) => ChefTargetsPage(
+                                        mode: 'kitchen',
+                                        categoryIds: _userKitchenCategoryIds,
+                                      ),
                                     ),
-                                  )
-                                : const SizedBox.shrink(),
-                          ),
-                        ],
-                      ),
+                                  ).then((_) => _fetchChefTargetCount());
+                                },
+                                badgeCount: _chefTargetCount,
+                              ),
+                          ],
+                        ),
                     ],
                   ),
                 )
@@ -5827,7 +5888,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             if (extracted.startsWith('http')) {
               return extracted;
             }
-            return 'https://blackforest.vseyal.com$extracted';
+            return 'https://bfc.theblackforestcakes.com$extracted';
           }
         }
       }
@@ -7991,7 +8052,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (imageUrl != null &&
         imageUrl.isNotEmpty &&
         !imageUrl.startsWith('http')) {
-      imageUrl = 'https://blackforest.vseyal.com$imageUrl';
+      imageUrl = 'https://bfc.theblackforestcakes.com$imageUrl';
     }
 
     return (imageUrl == null || imageUrl.isEmpty) ? null : imageUrl;
@@ -8022,7 +8083,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (imageUrl != null &&
         imageUrl.isNotEmpty &&
         !imageUrl.startsWith('http')) {
-      imageUrl = 'https://blackforest.vseyal.com$imageUrl';
+      imageUrl = 'https://bfc.theblackforestcakes.com$imageUrl';
     }
 
     return (imageUrl == null || imageUrl.isEmpty) ? null : imageUrl;
@@ -8042,7 +8103,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (imageUrl != null &&
         imageUrl.isNotEmpty &&
         !imageUrl.startsWith('http')) {
-      imageUrl = 'https://blackforest.vseyal.com$imageUrl';
+      imageUrl = 'https://bfc.theblackforestcakes.com$imageUrl';
     }
 
     return (imageUrl == null || imageUrl.isEmpty) ? null : imageUrl;
@@ -11297,7 +11358,7 @@ class _ChefRawMaterialScreenState extends State<ChefRawMaterialScreen> {
       imageUrl = img;
     }
     if (imageUrl != null && imageUrl.isNotEmpty && !imageUrl.startsWith('http')) {
-      imageUrl = 'https://blackforest.vseyal.com$imageUrl';
+      imageUrl = 'https://bfc.theblackforestcakes.com$imageUrl';
     }
     return imageUrl;
   }
@@ -11320,7 +11381,7 @@ class _ChefRawMaterialScreenState extends State<ChefRawMaterialScreen> {
             if (extracted.startsWith('http')) {
               return extracted;
             }
-            return 'https://blackforest.vseyal.com$extracted';
+            return 'https://bfc.theblackforestcakes.com$extracted';
           }
         }
       }

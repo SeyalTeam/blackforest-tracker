@@ -65,7 +65,7 @@ class TrackerRealtimeService {
     _wsConnecting = true;
     try {
       final candidateHosts = <String>[
-        'blackforest.vseyal.com',
+        'bfc.theblackforestcakes.com',
         'app.theblackforestcakes.com',
         'admin.theblackforestcakes.com',
       ];

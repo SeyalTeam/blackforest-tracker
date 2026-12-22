@@ -1190,6 +1190,8 @@ class IFoodzHomeHeroCard extends StatelessWidget {
   final String branchName;
   final VoidCallback? onTasksTap;
   final String tasksLabel;
+  final VoidCallback? onReportTap;
+  final String reportLabel;
 
   const IFoodzHomeHeroCard({
     super.key,
@@ -1198,6 +1200,8 @@ class IFoodzHomeHeroCard extends StatelessWidget {
     this.branchName = '',
     this.onTasksTap,
     this.tasksLabel = 'Tasks',
+    this.onReportTap,
+    this.reportLabel = 'My Score',
   });
 
   @override
@@ -1336,50 +1340,103 @@ class IFoodzHomeHeroCard extends StatelessWidget {
               ],
             ),
           ),
-          if (onTasksTap != null) ...[
+          if (onTasksTap != null || onReportTap != null) ...[
             const SizedBox(width: 8),
-            Material(
-              color: Colors.transparent,
-              child: InkWell(
-                onTap: onTasksTap,
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 11,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.25),
-                        blurRadius: 8,
-                        offset: const Offset(0, 3),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.checklist_rounded,
-                        color: AttendanceFlowTheme.magenta,
-                        size: 16,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        tasksLabel,
-                        style: const TextStyle(
-                          color: AttendanceFlowTheme.magenta,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w900,
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                if (onReportTap != null)
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: onReportTap,
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.25),
+                              blurRadius: 8,
+                              offset: const Offset(0, 3),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.speed_rounded,
+                              color: Color(0xFF6A118E),
+                              size: 15,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              reportLabel,
+                              style: const TextStyle(
+                                color: Color(0xFF6A118E),
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
+                if (onReportTap != null && onTasksTap != null)
+                  const SizedBox(height: 6),
+                if (onTasksTap != null)
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: onTasksTap,
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.25),
+                              blurRadius: 8,
+                              offset: const Offset(0, 3),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.checklist_rounded,
+                              color: AttendanceFlowTheme.magenta,
+                              size: 15,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              tasksLabel,
+                              style: const TextStyle(
+                                color: AttendanceFlowTheme.magenta,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ],
         ],
