@@ -24,6 +24,7 @@ class StockInvoiceHelper {
   static Future<void> openInvoiceActionsSheet(
     BuildContext context, {
     String? invoiceNumber,
+    String? initialBillNumber,
     String? branchId,
     String? branchName,
     DateTime? fromDate,
@@ -31,11 +32,12 @@ class StockInvoiceHelper {
     String qtyBasis = 'confirmed',
   }) async {
     final cleanInv = (invoiceNumber ?? '').trim();
+    final cleanBill = (initialBillNumber ?? '').trim();
     final hasInvoice =
         cleanInv.isNotEmpty && cleanInv.toLowerCase() != 'no invoice';
     final cleanBranch = (branchId ?? '').trim();
 
-    if (!hasInvoice && cleanBranch.isEmpty) {
+    if (!hasInvoice && cleanBranch.isEmpty && cleanBill.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Please select a branch or stock order invoice first.'),
@@ -61,12 +63,15 @@ class StockInvoiceHelper {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => _StockOrderInvoiceBottomSheet(
-        titleLabel: hasInvoice
-            ? 'Invoice $cleanInv'
-            : (branchName != null && branchName.trim().isNotEmpty
-                ? '$branchName — Tax Invoice'
-                : 'Stock Order Tax Invoice'),
+        titleLabel: cleanBill.isNotEmpty
+            ? 'Invoice $cleanBill'
+            : (hasInvoice
+                ? 'Invoice $cleanInv'
+                : (branchName != null && branchName.trim().isNotEmpty
+                    ? '$branchName — Tax Invoice'
+                    : 'Stock Order Tax Invoice')),
         queryParams: queryParams,
+        initialBillNumber: cleanBill,
       ),
     );
   }
@@ -101,13 +106,21 @@ class StockInvoiceHelper {
   }
 
   static Future<Map<String, dynamic>> fetchInvoiceJson(
-    Map<String, String> queryParams,
-  ) async {
+    Map<String, String> queryParams, {
+    bool finalize = false,
+  }) async {
+    final finalParams = Map<String, String>.from(queryParams);
+    if (finalize) {
+      finalParams['finalize'] = 'true';
+    }
     final uri = Uri.parse('${ApiService.baseUrl}/reports/stock-order/invoice')
-        .replace(queryParameters: queryParams);
+        .replace(queryParameters: finalParams);
     final headers = await _buildHeaders(json: true);
     final results = await Future.wait([
-      http.get(uri, headers: headers).timeout(const Duration(seconds: 25)),
+      (finalize
+              ? http.post(uri, headers: headers)
+              : http.get(uri, headers: headers))
+          .timeout(const Duration(seconds: 25)),
       fetchFactorySettings(),
     ]);
     final res = results[0] as dynamic;
@@ -364,10 +377,12 @@ class StockInvoiceHelper {
 class _StockOrderInvoiceBottomSheet extends StatefulWidget {
   final String titleLabel;
   final Map<String, String> queryParams;
+  final String initialBillNumber;
 
   const _StockOrderInvoiceBottomSheet({
     required this.titleLabel,
     required this.queryParams,
+    this.initialBillNumber = '',
   });
 
   @override
@@ -382,11 +397,24 @@ class _StockOrderInvoiceBottomSheetState
   String? _error;
   Map<String, dynamic>? _invoiceData;
   String _gstMode = 'auto';
+  String _selectedBillNumber = '';
 
   @override
   void initState() {
     super.initState();
+    _selectedBillNumber = widget.initialBillNumber;
     _loadInvoice();
+  }
+
+  Map<String, String> _buildCurrentParams() {
+    final params = Map<String, String>.from(widget.queryParams);
+    if (_gstMode != 'auto') {
+      params['gstMode'] = _gstMode;
+    }
+    if (_selectedBillNumber.isNotEmpty) {
+      params['billNumber'] = _selectedBillNumber;
+    }
+    return params;
   }
 
   Future<void> _loadInvoice() async {
@@ -395,11 +423,8 @@ class _StockOrderInvoiceBottomSheetState
       _error = null;
     });
     try {
-      final params = Map<String, String>.from(widget.queryParams);
-      if (_gstMode != 'auto') {
-        params['gstMode'] = _gstMode;
-      }
-      final data = await StockInvoiceHelper.fetchInvoiceJson(params);
+      final data =
+          await StockInvoiceHelper.fetchInvoiceJson(_buildCurrentParams());
       if (!mounted) return;
       setState(() {
         _invoiceData = data;
@@ -414,15 +439,96 @@ class _StockOrderInvoiceBottomSheetState
     }
   }
 
+  Future<Map<String, dynamic>?> _ensureFinalized() async {
+    if (_invoiceData == null) return null;
+    if (_invoiceData?['isPreview'] != true) return _invoiceData;
+    final items = (_invoiceData?['items'] as List?) ?? [];
+    if (items.isEmpty) {
+      throw Exception(
+        'All confirmed items are already locked into generated invoices.',
+      );
+    }
+    final finalized = await StockInvoiceHelper.fetchInvoiceJson(
+      _buildCurrentParams(),
+      finalize: true,
+    );
+    if (mounted) {
+      setState(() {
+        _invoiceData = finalized;
+        _selectedBillNumber =
+            (finalized['invoiceNumber'] ?? '').toString();
+      });
+    }
+    return finalized;
+  }
+
+  Future<void> _handleGenerateAndLock() async {
+    if (_busyAction || _invoiceData == null) return;
+    setState(() => _busyAction = true);
+    try {
+      final finalized = await _ensureFinalized();
+      if (!mounted || finalized == null) return;
+      final invNo = (finalized['invoiceNumber'] ?? '').toString();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Invoice $invNo generated and locked.'),
+          backgroundColor: Colors.green[700],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: Colors.red[700],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busyAction = false);
+    }
+  }
+
+  Future<void> _handleViewPdf() async {
+    if (_busyAction || _invoiceData == null) return;
+    setState(() => _busyAction = true);
+    try {
+      final finalized = await _ensureFinalized();
+      if (finalized == null) return;
+      final invNo = (finalized['invoiceNumber'] ?? 'invoice').toString();
+      final params = _buildCurrentParams()..['billNumber'] = invNo;
+      final bytes = await StockInvoiceHelper.fetchInvoicePdfBytes(params);
+      if (!mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => _InvoicePdfViewerPage(
+            invoiceNumber: invNo,
+            pdfBytes: Uint8List.fromList(bytes),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: Colors.red[700],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busyAction = false);
+    }
+  }
+
   Future<void> _handleDownload() async {
     if (_busyAction || _invoiceData == null) return;
     setState(() => _busyAction = true);
     try {
-      final params = Map<String, String>.from(widget.queryParams);
-      if (_gstMode != 'auto') params['gstMode'] = _gstMode;
+      final finalized = await _ensureFinalized();
+      if (finalized == null) return;
+      final invNo = (finalized['invoiceNumber'] ?? 'invoice').toString();
+      final params = _buildCurrentParams()..['billNumber'] = invNo;
       final bytes = await StockInvoiceHelper.fetchInvoicePdfBytes(params);
-      final invNo =
-          (_invoiceData?['invoiceNumber'] ?? 'invoice').toString();
       final savedFile =
           await StockInvoiceHelper.savePdfToDownloads(bytes, invNo);
       if (!mounted) return;
@@ -513,8 +619,10 @@ class _StockOrderInvoiceBottomSheetState
     if (choice == 'thermal') {
       setState(() => _busyAction = true);
       try {
+        final finalized = await _ensureFinalized();
+        if (finalized == null) return;
         final msg =
-            await StockInvoiceHelper.printThermalInvoice(_invoiceData!);
+            await StockInvoiceHelper.printThermalInvoice(finalized);
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -542,11 +650,11 @@ class _StockOrderInvoiceBottomSheetState
     if (_busyAction || _invoiceData == null) return;
     setState(() => _busyAction = true);
     try {
-      final params = Map<String, String>.from(widget.queryParams);
-      if (_gstMode != 'auto') params['gstMode'] = _gstMode;
+      final finalized = await _ensureFinalized();
+      if (finalized == null) return;
+      final invNo = (finalized['invoiceNumber'] ?? 'invoice').toString();
+      final params = _buildCurrentParams()..['billNumber'] = invNo;
       final bytes = await StockInvoiceHelper.fetchInvoicePdfBytes(params);
-      final invNo =
-          (_invoiceData?['invoiceNumber'] ?? 'invoice').toString();
       if (forPrint) {
         await StockInvoiceHelper.printPdf(bytes, invNo);
       } else {
@@ -816,6 +924,53 @@ class _StockOrderInvoiceBottomSheetState
                       ],
                     ),
                     const Divider(height: 20),
+                    if (((_invoiceData?['history'] as List?) ?? []).isNotEmpty) ...[
+                      const Text(
+                        'INVOICE HISTORY (LOCKED CHALLANS)',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.6,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            ChoiceChip(
+                              label: const Text('New Challan (Unbilled)'),
+                              selected: _selectedBillNumber.isEmpty,
+                              onSelected: (_) {
+                                if (_selectedBillNumber.isEmpty) return;
+                                setState(() => _selectedBillNumber = '');
+                                _loadInvoice();
+                              },
+                            ),
+                            ...((_invoiceData?['history'] as List?) ?? [])
+                                .map((raw) {
+                              final h = raw as Map;
+                              final bNo = (h['invoiceNumber'] ?? '').toString();
+                              final q = h['totalQty'] ?? 0;
+                              return Padding(
+                                padding: const EdgeInsets.only(left: 6),
+                                child: ChoiceChip(
+                                  label: Text('$bNo ($q qty)'),
+                                  selected: _selectedBillNumber == bNo,
+                                  onSelected: (_) {
+                                    if (_selectedBillNumber == bNo) return;
+                                    setState(() => _selectedBillNumber = bNo);
+                                    _loadInvoice();
+                                  },
+                                ),
+                              );
+                            }),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     Text(
                       'Items (${items.length}) • Total Qty: ${totals['totalQty'] ?? 0}',
                       style: const TextStyle(
@@ -917,8 +1072,51 @@ class _StockOrderInvoiceBottomSheetState
               top: false,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                child: Row(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (_invoiceData?['isPreview'] == true && items.isNotEmpty) ...[
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF16A34A),
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(0, 44),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          onPressed:
+                              _busyAction ? null : _handleGenerateAndLock,
+                          icon: const Icon(Icons.lock_outline, size: 18),
+                          label: Text(
+                            _busyAction ? 'Locking...' : 'Generate & Lock',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    Row(
+                  children: [
+                    Expanded(
+                      child: Tooltip(
+                        message: 'View Invoice PDF',
+                        child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 46),
+                            padding: EdgeInsets.zero,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          onPressed: _busyAction ? null : _handleViewPdf,
+                          child: const Icon(Icons.visibility_outlined, size: 22),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Tooltip(
                         message: 'Print A4',
@@ -935,7 +1133,7 @@ class _StockOrderInvoiceBottomSheetState
                         ),
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Tooltip(
                         message: 'Download PDF',
@@ -954,7 +1152,7 @@ class _StockOrderInvoiceBottomSheetState
                         ),
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Tooltip(
                         message: 'Share PDF',
@@ -977,9 +1175,40 @@ class _StockOrderInvoiceBottomSheetState
                     ),
                   ],
                 ),
+                  ],
+                ),
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _InvoicePdfViewerPage extends StatelessWidget {
+  final String invoiceNumber;
+  final Uint8List pdfBytes;
+
+  const _InvoicePdfViewerPage({
+    required this.invoiceNumber,
+    required this.pdfBytes,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0F172A),
+        foregroundColor: Colors.white,
+        title: Text('Invoice $invoiceNumber'),
+      ),
+      body: PdfPreview(
+        build: (_) async => pdfBytes,
+        canChangeOrientation: false,
+        canChangePageFormat: false,
+        allowPrinting: true,
+        allowSharing: false,
+        pdfFileName: '${invoiceNumber}_factory_invoice.pdf',
       ),
     );
   }

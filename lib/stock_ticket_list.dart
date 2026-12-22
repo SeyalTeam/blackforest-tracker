@@ -11,6 +11,7 @@ import 'smooth_navigation.dart';
 import 'home.dart';
 import 'chat_page.dart';
 import 'stock_invoice_helper.dart';
+import 'supervisor_invoice_page.dart';
 
 class StockTicketListScreen extends StatefulWidget {
   const StockTicketListScreen({super.key});
@@ -729,6 +730,19 @@ class _StockTicketListScreenState extends State<StockTicketListScreen> {
         break;
       case StockFooterTab.stock:
         // Already here
+        break;
+      case StockFooterTab.invoice:
+        Navigator.pushReplacement(
+          context,
+          smoothPageRoute(
+            SupervisorInvoicePage(
+              userRole: _userRole,
+              stockBadgeCount: _stockCount,
+              liveBadgeCount: _branchCount,
+              chatBadgeCount: _chatUnreadCount,
+            ),
+          ),
+        );
         break;
       case StockFooterTab.review:
         Navigator.push(

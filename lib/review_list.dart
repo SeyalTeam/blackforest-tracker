@@ -6,6 +6,7 @@ import 'common_scaffold.dart';
 import 'api_service.dart';
 import 'kitchen_footer.dart';
 import 'stock_footer.dart';
+import 'supervisor_invoice_page.dart';
 import 'smooth_navigation.dart';
 import 'home.dart';
 import 'chat_page.dart';
@@ -406,6 +407,21 @@ class _ReviewListScreenState extends State<ReviewListScreen> {
         } else {
           Navigator.of(context).popUntil((route) => route.isFirst);
         }
+        break;
+      case StockFooterTab.invoice:
+        Navigator.pushReplacement(
+          context,
+          smoothPageRoute(
+            SupervisorInvoicePage(
+              userRole: _userRole.isNotEmpty
+                  ? _userRole
+                  : (widget.userRole ?? 'supervisor'),
+              stockBadgeCount: widget.stockBadgeCount,
+              liveBadgeCount: widget.liveBadgeCount,
+              chatBadgeCount: widget.chatBadgeCount,
+            ),
+          ),
+        );
         break;
       case StockFooterTab.review:
         break;

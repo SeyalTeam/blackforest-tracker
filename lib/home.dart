@@ -37,6 +37,7 @@ import 'watcher_home.dart';
 import 'attendance_manager.dart';
 import 'tracker_contact_book_page.dart';
 import 'stock_invoice_helper.dart';
+import 'supervisor_invoice_page.dart';
 import 'tracker_realtime_service.dart';
 import 'chef_category_management_screen.dart';
 import 'chef_cleaning_audit_dialog.dart';
@@ -5277,6 +5278,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             _stockTabSelected = 1;
             HomeScreen.activeStockTab = 1;
           });
+        } else {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => const BranchListPage(),
+            ),
+          );
         }
         break;
       case StockFooterTab.stock:
@@ -5292,6 +5300,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             });
           }
         });
+        break;
+      case StockFooterTab.invoice:
+        Navigator.push(
+          context,
+          smoothPageRoute(
+            SupervisorInvoicePage(
+              userRole: _userRole,
+              stockBadgeCount: _stockCount,
+              liveBadgeCount: _branchCount,
+              chatBadgeCount: _chatUnreadCount,
+            ),
+          ),
+        );
         break;
       case StockFooterTab.review:
         Navigator.push(
@@ -10726,97 +10747,100 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (cDate != null)
-                          Text(
-                            'Ord: ${dateFormat.format(cDate)}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFF4C356A),
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        if (dDate != null)
-                          Text(
-                            'Del: ${dateFormat.format(dDate)}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFF4C356A),
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        const SizedBox(height: 4),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (cDate != null)
                             Text(
-                              'Inv: $invoiceNo',
+                              'Ord: ${dateFormat.format(cDate)}',
                               style: const TextStyle(
-                                color: Color(0xFF6B538C),
                                 fontSize: 12,
-                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF4C356A),
+                                fontWeight: FontWeight.w500,
                               ),
                             ),
-                            if (_hasRole('supervisor') || _isManager) ...[
-                              const SizedBox(width: 8),
-                              InkWell(
-                                borderRadius: BorderRadius.circular(6),
-                                onTap: () {
-                                  final bId = (order['branch'] is Map
-                                          ? (order['branch']['id'] ??
-                                              order['branch']['_id'])
-                                          : null)
-                                      ?.toString();
-                                  final bName = (order['branch'] is Map
-                                          ? order['branch']['name']
-                                          : null)
-                                      ?.toString();
-                                  StockInvoiceHelper.openInvoiceActionsSheet(
-                                    context,
-                                    invoiceNumber: invoiceNo.toString(),
-                                    branchId: bId,
-                                    branchName: bName,
-                                    fromDate: dDate ?? cDate,
-                                    toDate: dDate ?? cDate,
-                                  );
-                                },
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 7,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF0F172A),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.receipt_long,
-                                        color: Colors.white,
-                                        size: 12,
-                                      ),
-                                      SizedBox(width: 3),
-                                      Text(
-                                        'Invoice',
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                          if (dDate != null)
+                            Text(
+                              'Del: ${dateFormat.format(dDate)}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFF4C356A),
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              Text(
+                                'Inv: $invoiceNo',
+                                style: const TextStyle(
+                                  color: Color(0xFF6B538C),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
                                 ),
                               ),
+                              if (_hasRole('supervisor') || _isManager)
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(6),
+                                  onTap: () {
+                                    final bId = (order['branch'] is Map
+                                            ? (order['branch']['id'] ??
+                                                order['branch']['_id'])
+                                            : null)
+                                        ?.toString();
+                                    final bName = (order['branch'] is Map
+                                            ? order['branch']['name']
+                                            : null)
+                                        ?.toString();
+                                    StockInvoiceHelper.openInvoiceActionsSheet(
+                                      context,
+                                      invoiceNumber: invoiceNo.toString(),
+                                      branchId: bId,
+                                      branchName: bName,
+                                      fromDate: dDate ?? cDate,
+                                      toDate: dDate ?? cDate,
+                                    );
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF0F172A),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.receipt_long,
+                                          color: Colors.white,
+                                          size: 12,
+                                        ),
+                                        SizedBox(width: 3),
+                                        Text(
+                                          'Invoice',
+                                          style: TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
                             ],
-                          ],
-                        ),
-                      ],
+                          ),
+                        ],
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [

@@ -14,6 +14,7 @@ import 'raw_material_billing.dart';
 import 'review_list.dart';
 import 'smooth_navigation.dart';
 import 'stock_footer.dart';
+import 'supervisor_invoice_page.dart';
 
 const Duration _chatPollInterval = Duration(seconds: 15);
 const Color _whatsAppGreen = Color(0xFF25D366);
@@ -776,6 +777,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         } else {
           Navigator.of(context).popUntil((route) => route.isFirst);
         }
+        break;
+      case StockFooterTab.invoice:
+        Navigator.pushReplacement(
+          context,
+          smoothPageRoute(
+            SupervisorInvoicePage(
+              userRole: _effectiveUserRole,
+              stockBadgeCount: widget.stockBadgeCount,
+              liveBadgeCount: widget.liveBadgeCount,
+              chatBadgeCount: widget.chatBadgeCount,
+            ),
+          ),
+        );
         break;
       case StockFooterTab.review:
         Navigator.pushReplacement(

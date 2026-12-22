@@ -1,8 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'chat_page.dart';
 import 'common_scaffold.dart';
 import 'api_service.dart';
+import 'home.dart';
+import 'review_list.dart';
+import 'smooth_navigation.dart';
+import 'stock_footer.dart';
+import 'stock_ticket_list.dart';
+import 'supervisor_invoice_page.dart';
 import 'stockorder_report.dart';
 
 class BranchListPage extends StatefulWidget {
@@ -17,11 +24,15 @@ class _BranchListPageState extends State<BranchListPage> {
   final _storage = const FlutterSecureStorage();
   List<Map<String, dynamic>> _departments = [];
   List<Map<String, dynamic>> _branches = [];
-  String _selectedDepartmentFilter = 'ALL';
+  final String _selectedDepartmentFilter = 'ALL';
   String _selectedBranch = 'ALL';
   List<dynamic> _recentOrders = [];
   bool _isLoading = true;
   String _userRole = '';
+  final int _stockCount = 0;
+  int _branchCount = 0;
+  final int _reviewCount = 0;
+  final int _chatUnreadCount = 0;
   DateTime _selectedDate = DateTime.now();
 
   @override
@@ -194,6 +205,11 @@ class _BranchListPageState extends State<BranchListPage> {
         }
       }
 
+      if (mounted) {
+        setState(() {
+          _branchCount = validOrders.length;
+        });
+      }
       // Generate Short Codes
       final Map<String, List<Map<String, dynamic>>> ordersByBranch = {};
       for (var o in validOrders) {
@@ -579,8 +595,94 @@ class _BranchListPageState extends State<BranchListPage> {
                 ],
               ),
             ),
-      bottomNavigationBar: _buildDepartmentFooter(),
+      bottomNavigationBar: StockFooter(
+        selectedTab: StockFooterTab.live,
+        onSelected: _handleStockFooterSelection,
+        stockBadgeCount: _stockCount,
+        liveBadgeCount: _branchCount,
+        reviewBadgeCount: _reviewCount,
+        chatBadgeCount: _chatUnreadCount,
+        isChef: _userRole == 'chef',
+        isDriver: _userRole == 'driver',
+        isManager: _userRole == 'manager',
+        userRole: _userRole,
+      ),
     );
+  }
+
+  void _handleStockFooterSelection(StockFooterTab tab) {
+    switch (tab) {
+      case StockFooterTab.home:
+        HomeScreen.activeStockTab = 2;
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        break;
+      case StockFooterTab.live:
+        // Already on Live orders
+        break;
+      case StockFooterTab.stock:
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder: (context) => const StockTicketListScreen(),
+          ),
+        );
+        break;
+      case StockFooterTab.invoice:
+        Navigator.pushReplacement(
+          context,
+          smoothPageRoute(
+            SupervisorInvoicePage(
+              userRole: _userRole,
+              stockBadgeCount: _stockCount,
+              liveBadgeCount: _branchCount,
+              chatBadgeCount: _chatUnreadCount,
+            ),
+          ),
+        );
+        break;
+      case StockFooterTab.review:
+        Navigator.push(
+          context,
+          smoothPageRoute(
+            ReviewListScreen(
+              showKitchenFooter: true,
+              onKotTap: () => Navigator.of(context).popUntil((r) => r.isFirst),
+              onStockTap: () {
+                Navigator.pop(context);
+                _fetchCounts(forceRefresh: true);
+              },
+              stockBadgeCount: _stockCount,
+              liveBadgeCount: _branchCount,
+              reviewBadgeCount: _reviewCount,
+              chatBadgeCount: _chatUnreadCount,
+              footerMode: 'STOCK',
+              userRole: _userRole,
+            ),
+          ),
+        );
+        break;
+      case StockFooterTab.chat:
+        Navigator.push(
+          context,
+          smoothPageRoute(
+            ChatPage(
+              showKitchenFooter: true,
+              onKotTap: () => Navigator.of(context).popUntil((r) => r.isFirst),
+              onStockTap: () {
+                Navigator.pop(context);
+                _fetchCounts(forceRefresh: true);
+              },
+              stockBadgeCount: _stockCount,
+              liveBadgeCount: _branchCount,
+              reviewBadgeCount: _reviewCount,
+              chatBadgeCount: _chatUnreadCount,
+              footerMode: 'STOCK',
+              userRole: _userRole,
+            ),
+          ),
+        );
+        break;
+    }
   }
 
   bool _doesOrderContainDepartment(dynamic order, String deptId) {
@@ -611,59 +713,6 @@ class _BranchListPageState extends State<BranchListPage> {
       }
     }
     return false;
-  }
-
-  Widget _buildDepartmentFooter() {
-    if (_departments.isEmpty) return const SizedBox.shrink();
-
-    // Clone and sort departments, ensure ALL is first
-    final sortedDepts = List<Map<String, dynamic>>.from(_departments);
-    // Check if ALL exists, if not add it
-    if (!sortedDepts.any((d) => d['id'] == 'ALL')) {
-      sortedDepts.insert(0, {'id': 'ALL', 'name': 'All'});
-    }
-    // Add 'Others' option
-    if (!sortedDepts.any((d) => d['id'] == 'OTHERS')) {
-      sortedDepts.add({'id': 'OTHERS', 'name': 'Others'});
-    }
-
-    return Container(
-      height: 60,
-      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
-      color: Colors.black, // Dark Footer
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: sortedDepts.length,
-        separatorBuilder: (context, index) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final dept = sortedDepts[index];
-          final deptId = dept['id'];
-          final isSelected = _selectedDepartmentFilter == deptId;
-          return ChoiceChip(
-            label: Text(dept['name'] ?? ''),
-            selected: isSelected,
-            onSelected: (selected) {
-              if (selected) {
-                setState(() {
-                  _selectedDepartmentFilter = deptId;
-                });
-              }
-            },
-            selectedColor: Colors.white,
-            labelStyle: TextStyle(
-              color: isSelected ? Colors.black : Colors.white,
-              fontWeight: FontWeight.bold,
-            ),
-            backgroundColor: Colors.grey.shade900,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
-              side: const BorderSide(color: Colors.transparent),
-            ),
-            showCheckmark: false,
-          );
-        },
-      ),
-    );
   }
 
   Widget _buildTicketItem(dynamic order) {

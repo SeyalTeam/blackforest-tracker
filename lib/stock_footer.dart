@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'attendance_flow_pages.dart';
 import 'chat_page.dart';
 
-enum StockFooterTab { home, live, stock, review, chat }
+enum StockFooterTab { home, live, stock, review, invoice, chat }
 
 class StockFooter extends StatelessWidget {
   final StockFooterTab selectedTab;
@@ -40,6 +40,7 @@ class StockFooter extends StatelessWidget {
     final effectiveIsChef = isChef || normalizedRole == 'chef';
     final effectiveIsDriver = isDriver || normalizedRole == 'driver';
     final effectiveIsManager = isManager || normalizedRole == 'manager';
+    final effectiveIsSupervisor = normalizedRole == 'supervisor';
     final resolvedRole = (userRole != null && userRole!.trim().isNotEmpty)
         ? userRole!
         : (effectiveIsChef ? 'chef' : (effectiveIsDriver ? 'driver' : 'staff'));
@@ -94,7 +95,17 @@ class StockFooter extends StatelessWidget {
                       badgeCount: stockBadgeCount,
                     ),
                   ),
-                if (!effectiveIsDriver)
+                if (effectiveIsSupervisor)
+                  Expanded(
+                    child: IFoodzFooterCardItem(
+                      activeIcon: Icons.request_quote_rounded,
+                      inactiveIcon: Icons.request_quote_outlined,
+                      label: 'INVOICE',
+                      isSelected: selectedTab == StockFooterTab.invoice,
+                      onTap: () => onSelected(StockFooterTab.invoice),
+                    ),
+                  )
+                else if (!effectiveIsDriver)
                   Expanded(
                     child: IFoodzFooterCardItem(
                       activeIcon: Icons.reviews_rounded,
