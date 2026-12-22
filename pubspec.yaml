@@ -54,6 +54,7 @@ dependencies:
   shared_preferences: ^2.3.2
   print_bluetooth_thermal: ^1.1.7
   flutter_webrtc: ^1.6.2+hotfix.4
+  printing: ^5.14.3
 
 dev_dependencies:
   flutter_test:

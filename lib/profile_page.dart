@@ -20,6 +20,7 @@ import 'login.dart';
 import 'geofence_util.dart';
 import 'notification_service.dart';
 import 'attendance_manager.dart';
+import 'driver_route_tracker.dart';
 import 'attendance_calendar_page.dart';
 import 'daily_tasks_page.dart';
 import 'duty_start_page.dart';
@@ -81,6 +82,7 @@ class _ProfilePageState extends State<ProfilePage> {
   StreamSubscription<String?>? _notificationSubscription;
   StreamSubscription<Map<String, dynamic>>? _attendanceManagerSub;
   Duration _workDuration = Duration.zero;
+  Duration? _shiftTargetDuration;
   Duration _breakDuration = Duration.zero;
   List<Map<String, dynamic>> _activities = [];
   // ignore: unused_field
@@ -153,6 +155,10 @@ class _ProfilePageState extends State<ProfilePage> {
       final cachedPunchIn = await _storage.read(key: 'activePunchIn');
       final cachedPastSecsStr = await _storage.read(key: 'pastWorkSeconds');
       final cachedBreakSecsStr = await _storage.read(key: 'totalBreakSeconds');
+      final prefs = await SharedPreferences.getInstance();
+      final cachedShiftSecsStr = await _storage.read(key: 'shiftDurationSeconds');
+      final cachedShiftSecs = int.tryParse(cachedShiftSecsStr ?? '') ??
+          prefs.getInt('shift_duration_seconds');
 
       Duration initialWorkDuration = Duration.zero;
       Duration initialBreakDuration = Duration.zero;
@@ -225,6 +231,9 @@ class _ProfilePageState extends State<ProfilePage> {
           if (initialBreakDuration > Duration.zero) {
             _breakDuration = initialBreakDuration;
           }
+          if (cachedShiftSecs != null && cachedShiftSecs > 0) {
+            _shiftTargetDuration = Duration(seconds: cachedShiftSecs);
+          }
           if (hasCachedActive) {
             _workDuration = initialWorkDuration;
             _hasActiveSession = true;
@@ -271,7 +280,7 @@ class _ProfilePageState extends State<ProfilePage> {
         ? normalizedInput
         : '/$normalizedInput';
 
-    return 'https://blackforest.vseyal.com$relative';
+    return 'https://bfc.theblackforestcakes.com$relative';
   }
 
   Future<void> _fetchEmployeeProfile() async {
@@ -287,6 +296,9 @@ class _ProfilePageState extends State<ProfilePage> {
         final code = employee['employeeId']?.toString();
         final phone = employee['phoneNumber']?.toString();
         final bName = branch['name']?.toString();
+        final int? shiftDurationSecs = employee is Map
+            ? _parseShiftDurationSeconds(Map<String, dynamic>.from(employee))
+            : null;
 
         final photo = employee['photo'];
         String? photoUrl;
@@ -488,6 +500,18 @@ class _ProfilePageState extends State<ProfilePage> {
         await _storage.write(key: 'userIsStock', value: isStockFlag.toString());
         await _storage.write(key: 'userIsKitchen', value: isKitchenFlag.toString());
 
+        final prefs = await SharedPreferences.getInstance();
+        if (shiftDurationSecs != null && shiftDurationSecs > 0) {
+          await _storage.write(
+            key: 'shiftDurationSeconds',
+            value: shiftDurationSecs.toString(),
+          );
+          await prefs.setInt('shift_duration_seconds', shiftDurationSecs);
+        } else {
+          await _storage.delete(key: 'shiftDurationSeconds');
+          await prefs.remove('shift_duration_seconds');
+        }
+
         if (mounted) {
           setState(() {
             if (name != null) _employeeName = name;
@@ -503,6 +527,10 @@ class _ProfilePageState extends State<ProfilePage> {
             _stockCategoryNames = stkCatNames;
             _userIsStock = isStockFlag;
             _userIsKitchen = isKitchenFlag;
+            _shiftTargetDuration =
+                (shiftDurationSecs != null && shiftDurationSecs > 0)
+                    ? Duration(seconds: shiftDurationSecs)
+                    : null;
           });
         }
       }
@@ -1927,6 +1955,7 @@ class _ProfilePageState extends State<ProfilePage> {
     });
 
     try {
+      await DriverRouteTracker.instance.stopTracking(notifyServer: true);
       AttendanceManager.instance.stopForegroundWatcher();
       await _storage.deleteAll();
       if (mounted) {
@@ -2138,10 +2167,54 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
+  int? _parseShiftDurationSeconds(Map<String, dynamic> emp) {
+    final rawHours = emp['workingHours'];
+    final numHours = rawHours is num
+        ? rawHours.toDouble()
+        : double.tryParse(rawHours?.toString() ?? '');
+    if (numHours != null && numHours > 0) {
+      return (numHours * 3600).round();
+    }
+
+    int? parseTimeMinutes(dynamic raw) {
+      if (raw == null) return null;
+      final normalized = raw.toString().trim().replaceAll('_', ':');
+      final parts = normalized.split(':');
+      if (parts.length < 2) return null;
+      final h = int.tryParse(parts[0]);
+      final m = int.tryParse(parts[1]);
+      if (h == null || m == null) return null;
+      return (h * 60) + m;
+    }
+
+    final inMins = parseTimeMinutes(emp['loginTime']);
+    final outMins = parseTimeMinutes(emp['logoutTime']);
+    if (inMins != null && outMins != null) {
+      var diffMins = outMins - inMins;
+      if (diffMins <= 0) {
+        diffMins += 24 * 60; // Overnight shift
+      }
+      return diffMins * 60;
+    }
+    return null;
+  }
+
   Widget _buildPurpleTopHeader() {
-    final hours = _formatTwoDigits(_workDuration.inHours);
-    final minutes = _formatTwoDigits(_workDuration.inMinutes % 60);
-    final seconds = _formatTwoDigits(_workDuration.inSeconds % 60);
+    final shiftTarget = _shiftTargetDuration;
+    final bool hasShiftTarget = shiftTarget != null && shiftTarget > Duration.zero;
+    final bool isOvertime = hasShiftTarget && _workDuration >= shiftTarget;
+    final Duration displayDuration = !hasShiftTarget
+        ? _workDuration
+        : (isOvertime ? (_workDuration - shiftTarget) : (shiftTarget - _workDuration));
+
+    final hours = _formatTwoDigits(displayDuration.inHours);
+    final minutes = _formatTwoDigits(displayDuration.inMinutes % 60);
+    final seconds = _formatTwoDigits(displayDuration.inSeconds % 60);
+    final timerText = isOvertime ? '+$hours:$minutes:$seconds' : '$hours:$minutes:$seconds';
+    final timerLabel = !hasShiftTarget
+        ? 'WORKED'
+        : (isOvertime ? 'OVERTIME' : 'SHIFT LEFT');
+    final Color timerColor = isOvertime ? const Color(0xFFFDE047) : Colors.white;
 
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 12, 16, 2),
@@ -2293,46 +2366,71 @@ class _ProfilePageState extends State<ProfilePage> {
             ),
           ),
           const SizedBox(width: 8),
-          // Live Working Hours Running Time Badge on the right side
+          // Live Shift Countdown / Overtime Badge on the right side
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
               color: Colors.black.withValues(alpha: 0.34),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: Colors.white.withValues(alpha: 0.55),
+                color: isOvertime
+                    ? const Color(0xFFFDE047).withValues(alpha: 0.75)
+                    : Colors.white.withValues(alpha: 0.55),
                 width: 1.2,
               ),
             ),
-            child: Row(
+            child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Container(
-                  width: 7.5,
-                  height: 7.5,
-                  decoration: BoxDecoration(
-                    color: _hasActiveSession
-                        ? const Color(0xFF4ADE80)
-                        : const Color(0xFF94A3B8),
-                    shape: BoxShape.circle,
-                    boxShadow: _hasActiveSession
-                        ? [
-                            BoxShadow(
-                              color: const Color(0xFF4ADE80).withValues(alpha: 0.65),
-                              blurRadius: 5,
-                              spreadRadius: 1.2,
-                            ),
-                          ]
-                        : null,
-                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 7.5,
+                      height: 7.5,
+                      decoration: BoxDecoration(
+                        color: _hasActiveSession
+                            ? (isOvertime
+                                  ? const Color(0xFFFDE047)
+                                  : const Color(0xFF4ADE80))
+                            : const Color(0xFF94A3B8),
+                        shape: BoxShape.circle,
+                        boxShadow: _hasActiveSession
+                            ? [
+                                BoxShadow(
+                                  color: (isOvertime
+                                          ? const Color(0xFFFDE047)
+                                          : const Color(0xFF4ADE80))
+                                      .withValues(alpha: 0.65),
+                                  blurRadius: 5,
+                                  spreadRadius: 1.2,
+                                ),
+                              ]
+                            : null,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      timerText,
+                      style: TextStyle(
+                        color: timerColor,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.6,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(height: 1),
                 Text(
-                  '$hours:$minutes:$seconds',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w900,
+                  timerLabel,
+                  style: TextStyle(
+                    color: isOvertime
+                        ? const Color(0xFFFDE047)
+                        : Colors.white.withValues(alpha: 0.78),
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
                     letterSpacing: 0.8,
                   ),
                 ),
@@ -3163,6 +3261,8 @@ class _ProfilePageState extends State<ProfilePage> {
         .toLowerCase();
     final isAccountant =
         normalizedRole == 'account' || normalizedRole == 'accountant';
+    final isSupervisorOrManager =
+        normalizedRole == 'supervisor' || normalizedRole == 'manager';
     const gridRoles = {
       'chef',
       'kitchen',
@@ -3417,9 +3517,9 @@ class _ProfilePageState extends State<ProfilePage> {
                   ),
                   const SizedBox(height: 14),
                 ],
-                if (isAccountant) ...[
+                if (isAccountant || isSupervisorOrManager) ...[
                   Text(
-                    'ACCOUNTANT TOOLS',
+                    isAccountant ? 'ACCOUNTANT TOOLS' : 'PRINTER TOOLS',
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w800,

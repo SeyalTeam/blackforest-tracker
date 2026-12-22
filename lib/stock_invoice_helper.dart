@@ -1,12 +1,18 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:pdf/pdf.dart';
+import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
+import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'accountant_printer_settings_page.dart';
 import 'api_service.dart';
 import 'app_http.dart' as http;
 
@@ -75,15 +81,37 @@ class StockInvoiceHelper {
     };
   }
 
+  static Future<Map<String, dynamic>?> fetchFactorySettings() async {
+    try {
+      final uri = Uri.parse(
+        '${ApiService.baseUrl}/globals/factory-settings?depth=1',
+      );
+      final headers = await _buildHeaders(json: true);
+      final res = await http.get(uri, headers: headers).timeout(
+            const Duration(seconds: 15),
+          );
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map) {
+          return Map<String, dynamic>.from(decoded);
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
   static Future<Map<String, dynamic>> fetchInvoiceJson(
     Map<String, String> queryParams,
   ) async {
     final uri = Uri.parse('${ApiService.baseUrl}/reports/stock-order/invoice')
         .replace(queryParameters: queryParams);
     final headers = await _buildHeaders(json: true);
-    final res = await http.get(uri, headers: headers).timeout(
-          const Duration(seconds: 25),
-        );
+    final results = await Future.wait([
+      http.get(uri, headers: headers).timeout(const Duration(seconds: 25)),
+      fetchFactorySettings(),
+    ]);
+    final res = results[0] as dynamic;
+    final factory = results[1] as Map<String, dynamic>?;
     if (res.statusCode != 200) {
       String msg = 'Failed to load invoice (${res.statusCode})';
       try {
@@ -94,7 +122,41 @@ class StockInvoiceHelper {
       } catch (_) {}
       throw Exception(msg);
     }
-    return Map<String, dynamic>.from(jsonDecode(res.body) as Map);
+    final data = Map<String, dynamic>.from(jsonDecode(res.body) as Map);
+    if (factory != null) {
+      final factoryCompany = factory['company'] is Map
+          ? Map<String, dynamic>.from(factory['company'] as Map)
+          : <String, dynamic>{};
+      final existingSeller = data['seller'] is Map
+          ? Map<String, dynamic>.from(data['seller'] as Map)
+          : <String, dynamic>{};
+
+      String pick(dynamic a, dynamic b, [dynamic c]) {
+        for (final v in [a, b, c]) {
+          final s = (v ?? '').toString().trim();
+          if (s.isNotEmpty) return s;
+        }
+        return '';
+      }
+
+      data['seller'] = {
+        ...existingSeller,
+        'name': pick(factory['name'], factoryCompany['name'], existingSeller['name']),
+        'address': pick(
+          factory['address'],
+          factoryCompany['hqAddress'],
+          existingSeller['address'],
+        ),
+        'gstin': pick(factory['gst'], factoryCompany['gst'], existingSeller['gstin']),
+        'phone': pick(factory['phone'], existingSeller['phone']),
+        'email': pick(factory['email'], existingSeller['email']),
+        'fssaiNumber': pick(
+          factory['fssaiNumber'],
+          existingSeller['fssaiNumber'],
+        ),
+      };
+    }
+    return data;
   }
 
   static Future<List<int>> fetchInvoicePdfBytes(
@@ -145,6 +207,140 @@ class StockInvoiceHelper {
     final file = File('${targetDir.path}/$fileName');
     await file.writeAsBytes(bytes, flush: true);
     return file;
+  }
+
+  static Future<void> printPdf(
+    List<int> bytes,
+    String invoiceNumber,
+  ) async {
+    final safeName = invoiceNumber.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final pdfBytes = Uint8List.fromList(bytes);
+    await Printing.layoutPdf(
+      name: '${safeName}_factory_invoice.pdf',
+      format: PdfPageFormat.a4,
+      onLayout: (_) async => pdfBytes,
+    );
+  }
+
+  static List<int> _buildThermalInvoiceEscPos(Map<String, dynamic> data) {
+    final seller = (data['seller'] as Map?) ?? {};
+    final buyer = (data['buyer'] as Map?) ?? {};
+    final totals = (data['totals'] as Map?) ?? {};
+    final items = (data['items'] as List?) ?? [];
+    final invNo = (data['invoiceNumber'] ?? '').toString().trim();
+
+    String fmt(dynamic v) {
+      final n = v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
+      return n.toStringAsFixed(2);
+    }
+
+    String clean(dynamic v) =>
+        (v ?? '').toString().replaceAll(RegExp(r'[^\x20-\x7E]'), ' ').trim();
+
+    final List<int> b = [];
+    void line([String text = '']) => b.addAll(utf8.encode('$text\n'));
+
+    // ESC @ (init)
+    b.addAll([27, 64]);
+    // Center
+    b.addAll([27, 97, 1]);
+    // Bold on
+    b.addAll([27, 69, 1]);
+    line(clean(seller['name']).isNotEmpty
+        ? clean(seller['name'])
+        : 'THE BLACK FOREST');
+    b.addAll([27, 69, 0]);
+    if (clean(seller['address']).isNotEmpty) line(clean(seller['address']));
+    if (clean(seller['phone']).isNotEmpty) line('Ph: ${clean(seller['phone'])}');
+    if (clean(seller['gstin']).isNotEmpty) {
+      line('GSTIN: ${clean(seller['gstin'])}');
+    }
+    line('--------------------------------');
+    b.addAll([27, 69, 1]);
+    line('TAX INVOICE - FACTORY SUPPLY');
+    b.addAll([27, 69, 0]);
+    if (invNo.isNotEmpty) line('Inv: $invNo');
+    line('--------------------------------');
+
+    // Left align
+    b.addAll([27, 97, 0]);
+    line('To: ${clean(buyer['name'])}');
+    if (clean(buyer['gstin']).isNotEmpty) {
+      line('Branch GSTIN: ${clean(buyer['gstin'])}');
+    }
+    line('--------------------------------');
+    for (final raw in items) {
+      final m = raw as Map;
+      final name = clean(m['productName']);
+      final qty = m['qty'] ?? 0;
+      final rate = fmt(m['discountedUnitPrice']);
+      final total = fmt(m['lineTotal']);
+      line(name);
+      line('  $qty x Rs.$rate = Rs.$total');
+    }
+    line('--------------------------------');
+    line('Taxable : Rs.${fmt(totals['totalTaxableAmount'])}');
+    line('GST     : Rs.${fmt(totals['totalGstAmount'])}');
+    b.addAll([27, 69, 1]);
+    line('TOTAL   : Rs.${fmt(totals['grandTotal'])}');
+    b.addAll([27, 69, 0]);
+    line('--------------------------------');
+    b.addAll([27, 97, 1]);
+    line('Thank You!\n\n');
+    // Feed 3 lines & partial cut (GS V 66 3)
+    b.addAll([27, 100, 3]);
+    b.addAll([29, 86, 66, 3]);
+    return b;
+  }
+
+  static Future<String> printThermalInvoice(Map<String, dynamic> data) async {
+    final prefs = await SharedPreferences.getInstance();
+    final connType = prefs.getString('printer_connection_type') ?? 'wifi';
+    final bytes = _buildThermalInvoiceEscPos(data);
+
+    if (connType == 'bluetooth') {
+      final mac = (prefs.getString('bt_printer_mac') ?? '').trim();
+      final btName = (prefs.getString('bt_printer_name') ?? mac).trim();
+      if (mac.isEmpty) {
+        throw Exception(
+          'No Bluetooth printer selected. Open Printer Settings to pair and select one.',
+        );
+      }
+      var connected = await PrintBluetoothThermal.connectionStatus;
+      if (!connected) {
+        connected = await PrintBluetoothThermal.connect(macPrinterAddress: mac);
+      }
+      if (!connected) {
+        throw Exception(
+          'Could not connect to Bluetooth printer ($btName). Ensure it is ON and paired.',
+        );
+      }
+      final ok = await PrintBluetoothThermal.writeBytes(bytes);
+      if (!ok) {
+        throw Exception('Failed to send invoice to Bluetooth printer ($btName).');
+      }
+      return 'Printed to Bluetooth printer ($btName)';
+    }
+
+    final ip = (prefs.getString('printerIp') ??
+            prefs.getString('printer_ip') ??
+            prefs.getString('accountant_printer_ip') ??
+            '')
+        .trim();
+    if (ip.isEmpty) {
+      throw Exception(
+        'No Wi-Fi printer IP configured. Open Printer Settings to enter the IP.',
+      );
+    }
+    final socket = await Socket.connect(
+      ip,
+      9100,
+      timeout: const Duration(seconds: 4),
+    );
+    socket.add(bytes);
+    await socket.flush();
+    await socket.close();
+    return 'Printed to Wi-Fi printer ($ip:9100)';
   }
 
   static Future<void> sharePdf(
@@ -250,6 +446,98 @@ class _StockOrderInvoiceBottomSheetState
     }
   }
 
+  Future<void> _handlePrintMenu() async {
+    if (_busyAction || _invoiceData == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    final connType = prefs.getString('printer_connection_type') ?? 'wifi';
+    final btName = (prefs.getString('bt_printer_name') ?? '').trim();
+    final wifiIp = (prefs.getString('printerIp') ??
+            prefs.getString('printer_ip') ??
+            prefs.getString('accountant_printer_ip') ??
+            '')
+        .trim();
+    final thermalSub = connType == 'bluetooth'
+        ? (btName.isNotEmpty
+            ? 'Bluetooth: $btName'
+            : 'Bluetooth: Not configured')
+        : (wifiIp.isNotEmpty
+            ? 'Wi-Fi: $wifiIp:9100'
+            : 'Wi-Fi IP: Not configured');
+
+    if (!mounted) return;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const ListTile(
+              title: Text(
+                'Select Printer',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.print_outlined),
+              title: const Text('A4 Printer (System Print)'),
+              subtitle: const Text('Choose Wi-Fi / network A4 printer'),
+              onTap: () => Navigator.pop(ctx, 'a4'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.receipt_outlined),
+              title: const Text('Thermal Receipt Printer'),
+              subtitle: Text(thermalSub),
+              onTap: () => Navigator.pop(ctx, 'thermal'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.settings_outlined),
+              title: const Text('Printer Settings (Wi-Fi / Bluetooth)'),
+              subtitle: const Text('Configure IP or pair Bluetooth printer'),
+              onTap: () => Navigator.pop(ctx, 'settings'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (!mounted || choice == null) return;
+    if (choice == 'settings') {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => const AccountantPrinterSettingsPage(),
+        ),
+      );
+      return;
+    }
+    if (choice == 'thermal') {
+      setState(() => _busyAction = true);
+      try {
+        final msg =
+            await StockInvoiceHelper.printThermalInvoice(_invoiceData!);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            backgroundColor: Colors.green[700],
+          ),
+        );
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+            backgroundColor: Colors.red[700],
+          ),
+        );
+      } finally {
+        if (mounted) setState(() => _busyAction = false);
+      }
+      return;
+    }
+    await _handleShareOrPrint(forPrint: true);
+  }
+
   Future<void> _handleShareOrPrint({required bool forPrint}) async {
     if (_busyAction || _invoiceData == null) return;
     setState(() => _busyAction = true);
@@ -259,13 +547,15 @@ class _StockOrderInvoiceBottomSheetState
       final bytes = await StockInvoiceHelper.fetchInvoicePdfBytes(params);
       final invNo =
           (_invoiceData?['invoiceNumber'] ?? 'invoice').toString();
-      await StockInvoiceHelper.sharePdf(
-        bytes,
-        invNo,
-        subject: forPrint
-            ? 'Print A4 Tax Invoice $invNo'
-            : 'Factory Tax Invoice $invNo',
-      );
+      if (forPrint) {
+        await StockInvoiceHelper.printPdf(bytes, invNo);
+      } else {
+        await StockInvoiceHelper.sharePdf(
+          bytes,
+          invNo,
+          subject: 'Factory Tax Invoice $invNo',
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -288,8 +578,25 @@ class _StockOrderInvoiceBottomSheetState
   Widget build(BuildContext context) {
     final totals = (_invoiceData?['totals'] as Map?) ?? {};
     final items = (_invoiceData?['items'] as List?) ?? [];
+    final seller = (_invoiceData?['seller'] as Map?) ?? {};
     final buyer = (_invoiceData?['buyer'] as Map?) ?? {};
     final invNo = (_invoiceData?['invoiceNumber'] ?? '').toString();
+
+    final sellerName = (seller['name'] ?? '').toString().trim();
+    final sellerAddress = (seller['address'] ?? '').toString().trim();
+    final sellerPhone = (seller['phone'] ?? '').toString().trim();
+    final sellerEmail = (seller['email'] ?? '').toString().trim();
+    final sellerGstin = (seller['gstin'] ?? '').toString().trim();
+    final sellerFssai = (seller['fssaiNumber'] ?? '').toString().trim();
+
+    final sellerContactParts = <String>[
+      if (sellerPhone.isNotEmpty) 'Ph: $sellerPhone',
+      if (sellerEmail.isNotEmpty) 'Email: $sellerEmail',
+    ];
+    final sellerTaxParts = <String>[
+      if (sellerGstin.isNotEmpty) 'GSTIN: $sellerGstin',
+      if (sellerFssai.isNotEmpty) 'FSSAI: $sellerFssai',
+    ];
 
     return Container(
       constraints: BoxConstraints(
@@ -364,13 +671,95 @@ class _StockOrderInvoiceBottomSheetState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (sellerName.isNotEmpty ||
+                        sellerAddress.isNotEmpty ||
+                        sellerContactParts.isNotEmpty ||
+                        sellerTaxParts.isNotEmpty) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'SUPPLIER (FACTORY)',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.6,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                            if (sellerName.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                sellerName,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 14,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                            ],
+                            if (sellerAddress.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                sellerAddress,
+                                style: const TextStyle(
+                                  color: Color(0xFF475569),
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                            if (sellerContactParts.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                sellerContactParts.join('  |  '),
+                                style: const TextStyle(
+                                  color: Color(0xFF475569),
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                            ],
+                            if (sellerTaxParts.isNotEmpty) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                sellerTaxParts.join('  |  '),
+                                style: const TextStyle(
+                                  color: Color(0xFF0F172A),
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              const Text(
+                                'BILL TO / SHIP TO (BRANCH)',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.6,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                              const SizedBox(height: 3),
                               Text(
                                 (buyer['name'] ?? 'Branch').toString(),
                                 style: const TextStyle(
@@ -386,9 +775,22 @@ class _StockOrderInvoiceBottomSheetState
                                     fontSize: 12,
                                   ),
                                 ),
+                              if ((buyer['gstin'] ?? '').toString().trim().isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Text(
+                                    'GSTIN: ${buyer['gstin'].toString().trim()}',
+                                    style: const TextStyle(
+                                      color: Color(0xFF0F172A),
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ),
                             ],
                           ),
                         ),
+                        const SizedBox(width: 8),
                         DropdownButton<String>(
                           value: _gstMode,
                           items: const [
@@ -518,38 +920,59 @@ class _StockOrderInvoiceBottomSheetState
                 child: Row(
                   children: [
                     Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _busyAction
-                            ? null
-                            : () => _handleShareOrPrint(forPrint: true),
-                        icon: const Icon(Icons.print_outlined, size: 18),
-                        label: const Text('Print A4'),
+                      child: Tooltip(
+                        message: 'Print A4',
+                        child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 46),
+                            padding: EdgeInsets.zero,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          onPressed: _busyAction ? null : _handlePrintMenu,
+                          child: const Icon(Icons.print_outlined, size: 22),
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 10),
                     Expanded(
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0F172A),
-                          foregroundColor: Colors.white,
+                      child: Tooltip(
+                        message: 'Download PDF',
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF0F172A),
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(0, 46),
+                            padding: EdgeInsets.zero,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          onPressed: _busyAction ? null : _handleDownload,
+                          child: const Icon(Icons.download_rounded, size: 22),
                         ),
-                        onPressed: _busyAction ? null : _handleDownload,
-                        icon: const Icon(Icons.download_rounded, size: 18),
-                        label: const Text('Download'),
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 10),
                     Expanded(
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF16A34A),
-                          foregroundColor: Colors.white,
+                      child: Tooltip(
+                        message: 'Share PDF',
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF16A34A),
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(0, 46),
+                            padding: EdgeInsets.zero,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          onPressed: _busyAction
+                              ? null
+                              : () => _handleShareOrPrint(forPrint: false),
+                          child: const Icon(Icons.share_rounded, size: 22),
                         ),
-                        onPressed: _busyAction
-                            ? null
-                            : () => _handleShareOrPrint(forPrint: false),
-                        icon: const Icon(Icons.share_rounded, size: 18),
-                        label: const Text('Share'),
                       ),
                     ),
                   ],
