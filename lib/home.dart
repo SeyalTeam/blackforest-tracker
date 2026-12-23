@@ -2749,12 +2749,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   icon: Icons.track_changes_rounded,
                   color: Colors.amber.shade700,
                   onTap: () {
+                    final targetMode = _activeModule == 'KITCHEN'
+                        ? 'kitchen'
+                        : (_isStockEnabled ? 'stock' : 'all');
+                    final targetCats = targetMode == 'kitchen'
+                        ? _userKitchenCategoryIds
+                        : targetMode == 'stock'
+                            ? _userStockCategoryIds
+                            : {
+                                ..._userStockCategoryIds,
+                                ..._userKitchenCategoryIds,
+                              }.toList();
                     Navigator.push(
                       context,
                       MaterialPageRoute(
                         builder: (context) => ChefTargetsPage(
-                          mode: 'stock',
-                          categoryIds: _userStockCategoryIds,
+                          mode: targetMode,
+                          categoryIds: targetCats,
                         ),
                       ),
                     ).then((_) => _fetchChefTargetCount());

@@ -2781,6 +2781,45 @@ Future<List<dynamic>> fetchEmployees() async {
     return {'success': false};
   }
 
+  Future<Map<String, dynamic>?> fetchTodayAttendanceDoc({String? userId}) async {
+    try {
+      final token = await _getToken();
+      final prefs = await SharedPreferences.getInstance();
+      final uid = (userId != null && userId.isNotEmpty)
+          ? userId
+          : (await storage.read(key: 'userId')) ??
+              (await storage.read(key: 'user_id')) ??
+              prefs.getString('user_id') ??
+              prefs.getString('userId');
+      if (token == null || uid == null || uid.isEmpty) return null;
+      final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      final res = await http
+          .get(
+            Uri.parse(
+              '$_baseUrl/attendance?where[user][equals]=$uid&where[dateString][equals]=$today&depth=2&limit=1',
+            ),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              'x-app-secret': 'bf_pos_9f8d7e6c5b4a3210',
+              'x-app-key': 'bf_pos_9f8d7e6c5b4a3210',
+              'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(const Duration(seconds: 10));
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body);
+        final docs = data['docs'] as List?;
+        if (docs != null && docs.isNotEmpty && docs.first is Map) {
+          return Map<String, dynamic>.from(docs.first as Map);
+        }
+      }
+    } catch (e) {
+      debugPrint('Error fetching today attendance doc: $e');
+    }
+    return null;
+  }
+
   Future<String?> getTodayAttendanceId() async {
     try {
       final token = await _getToken();

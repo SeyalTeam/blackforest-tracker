@@ -81,6 +81,20 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
   }
 
   Future<void> _fetchPreparedItems() async {
+    final allowedCats =
+        widget.categoryIds.where((e) => e.trim().isNotEmpty).toSet();
+    if (allowedCats.isEmpty) {
+      setState(() {
+        _preparedItems = [];
+        _allCatalogItems = [];
+        _categories = [];
+        _selectedCategoryId = 'ALL';
+        _loading = false;
+        _error = null;
+      });
+      return;
+    }
+
     setState(() {
       _loading = true;
       _error = null;
@@ -135,7 +149,6 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
         throw Exception('Failed to load prepared items (${res.statusCode})');
       }
 
-      final allowedCats = widget.categoryIds.toSet();
       final Map<String, Map<String, dynamic>> productCatalog = {};
       final Map<String, String> catMap = {};
 
@@ -148,7 +161,7 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
           if (pid.isEmpty) continue;
           final cat = rawProd['category'];
           final catId = _extractId(cat);
-          if (allowedCats.isNotEmpty && !allowedCats.contains(catId)) {
+          if (!allowedCats.contains(catId)) {
             continue;
           }
           final catName =
@@ -245,7 +258,7 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
                       : '';
                 })();
 
-          if (allowedCats.isNotEmpty && !allowedCats.contains(catId)) {
+          if (!allowedCats.contains(catId)) {
             continue;
           }
 
@@ -1008,16 +1021,21 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  _connType == 'wifi'
-                      ? (_wifiIp.isNotEmpty
-                          ? 'Wi-Fi: $_wifiIp:$_wifiPort ($_labelSize)'
-                          : 'Wi-Fi: Tap icon to set IP ($_labelSize)')
-                      : ((_btName ?? '').isNotEmpty
-                          ? 'BT: $_btName ($_labelSize)'
-                          : 'BT: Tap icon to connect SEZNIK ($_labelSize)'),
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                Expanded(
+                  child: Text(
+                    _connType == 'wifi'
+                        ? (_wifiIp.isNotEmpty
+                            ? 'Wi-Fi: $_wifiIp:$_wifiPort ($_labelSize)'
+                            : 'Wi-Fi: Tap icon to set IP ($_labelSize)')
+                        : ((_btName ?? '').isNotEmpty
+                            ? 'BT: $_btName ($_labelSize)'
+                            : 'BT: Tap icon to connect SEZNIK ($_labelSize)'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
                 ),
+                const SizedBox(width: 8),
                 Row(
                   children: [
                     GestureDetector(
@@ -1108,10 +1126,15 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
                         ),
                       )
                     : visibleItems.isEmpty
-                        ? const Center(
+                        ? Center(
                             child: Text(
-                              'No prepared items found for your categories on this date.',
-                              style: TextStyle(color: Colors.grey),
+                              widget.categoryIds
+                                      .where((e) => e.trim().isNotEmpty)
+                                      .isEmpty
+                                  ? 'No categories assigned to your chef account.'
+                                  : 'No prepared items found for your categories on this date.',
+                              style: const TextStyle(color: Colors.grey),
+                              textAlign: TextAlign.center,
                             ),
                           )
                         : RefreshIndicator(

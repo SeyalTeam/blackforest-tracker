@@ -221,21 +221,33 @@ class _ChefTargetsPageState extends State<ChefTargetsPage> {
                         totalRemaining: totalRemaining,
                         productCount: visibleItems.length,
                       ),
-                      if (_categories.length > 1) ...[
+                      if (_categories.isNotEmpty) ...[
                         const SizedBox(height: 12),
                         SizedBox(
                           height: 36,
                           child: ListView(
                             scrollDirection: Axis.horizontal,
                             children: [
-                              _buildCatChip('ALL', 'All (${_items.length})'),
+                              if (_categories.length > 1)
+                                _buildCatChip('ALL', 'All (${_items.length})'),
                               ..._categories.map((c) {
                                 final cid = (c['id'] ?? '').toString();
                                 final cname = (c['name'] ?? '').toString();
-                                final cnt = _items
-                                    .where((x) => x['categoryId']?.toString() == cid)
-                                    .length;
-                                return _buildCatChip(cid, '$cname ($cnt)');
+                                final catItems = _items
+                                    .where((x) =>
+                                        x['categoryId']?.toString() == cid)
+                                    .toList();
+                                final double catTarget = catItems.fold<double>(
+                                  0,
+                                  (s, x) =>
+                                      s +
+                                      ((x['targetQty'] as num?)?.toDouble() ??
+                                          0),
+                                );
+                                return _buildCatChip(
+                                  _categories.length > 1 ? cid : 'ALL',
+                                  '$cname (${catItems.length} • T:${_fmtQty(catTarget)})',
+                                );
                               }),
                             ],
                           ),

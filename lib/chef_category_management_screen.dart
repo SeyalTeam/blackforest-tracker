@@ -31,6 +31,9 @@ class _ChefCategoryManagementScreenState
 
   String _userId = '';
   String _activeBranchId = '';
+  String _activeBranchName = '';
+  String _activeCompanyId = '';
+  String _activeCompanyName = '';
   String _activeKitchenId = '';
   String _activeKitchenName = '';
   List<Map<String, dynamic>> _branchKitchens = [];
@@ -338,17 +341,144 @@ class _ChefCategoryManagementScreenState
     }
   }
 
+  String _extractId(dynamic raw) {
+    if (raw == null) return '';
+    if (raw is Map) return (raw['id'] ?? raw['_id'] ?? '').toString().trim();
+    return raw.toString().trim();
+  }
+
+  List<String> _extractCompanyIds(dynamic rawCompany) {
+    final ids = <String>[];
+    if (rawCompany is List) {
+      for (final c in rawCompany) {
+        final id = _extractId(c);
+        if (id.isNotEmpty) ids.add(id);
+      }
+    } else if (rawCompany != null) {
+      final id = _extractId(rawCompany);
+      if (id.isNotEmpty) ids.add(id);
+    }
+    return ids;
+  }
+
   Future<void> _loadStockModeData() async {
-    // 1. Fetch All Stock Categories (isStock: true)
+    // 1. Resolve current active/attendance branch & its connected company
+    String bId = '';
+    String bName = '';
+    String cId = '';
+    String cName = '';
+
+    // Prefer today's logged attendance branch (loginBranch)
+    try {
+      final attDoc = await ApiService.instance.fetchTodayAttendanceDoc(
+        userId: _userId.isNotEmpty ? _userId : null,
+      );
+      final loginBranch = attDoc?['loginBranch'];
+      final attBranchId = _extractId(loginBranch);
+      if (attBranchId.isNotEmpty) {
+        bId = attBranchId;
+        if (loginBranch is Map) {
+          bName = (loginBranch['name'] ?? '').toString();
+          final compObj = loginBranch['company'];
+          cId = _extractId(compObj);
+          if (compObj is Map) {
+            cName = (compObj['name'] ?? '').toString();
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Failed to resolve attendance branch in stock mode: $e');
+    }
+
+    // Fallback to user profile (lastLoginBranch / branch / company) and local storage
+    if (bId.isEmpty || cId.isEmpty) {
+      if (bId.isEmpty) {
+        bId = (await _storage.read(key: 'userBranchId'))?.trim() ?? '';
+        bName = (await _storage.read(key: 'branchName'))?.trim() ?? '';
+      }
+      try {
+        final profile = await ApiService.instance.fetchUserProfile();
+        if (_userId.isEmpty) {
+          _userId = _extractId(profile);
+          if (_userId.isNotEmpty) {
+            await _storage.write(key: 'userId', value: _userId);
+          }
+        }
+        if (bId.isEmpty) {
+          final bObj = profile['lastLoginBranch'] ?? profile['branch'];
+          final profileBranchId = _extractId(bObj);
+          if (profileBranchId.isNotEmpty) {
+            bId = profileBranchId;
+            if (bObj is Map && (bObj['name'] ?? '').toString().isNotEmpty) {
+              bName = bObj['name'].toString();
+            }
+            if (cId.isEmpty && bObj is Map && bObj['company'] != null) {
+              cId = _extractId(bObj['company']);
+              if (bObj['company'] is Map) {
+                cName = (bObj['company']['name'] ?? '').toString();
+              }
+            }
+          }
+        }
+        if (cId.isEmpty && bId.isEmpty && profile['company'] != null) {
+          cId = _extractId(profile['company']);
+          if (profile['company'] is Map) {
+            cName = (profile['company']['name'] ?? '').toString();
+          }
+        }
+      } catch (e) {
+        debugPrint('Failed to resolve profile in stock mode: $e');
+      }
+    }
+
+    if (bId.isNotEmpty && cId.isEmpty) {
+      try {
+        final branches =
+            await ApiService.instance.fetchBranches(forceRefresh: true);
+        for (final rawB in branches) {
+          if (rawB is! Map) continue;
+          if (_extractId(rawB) == bId) {
+            if (bName.isEmpty) {
+              bName = (rawB['name'] ?? '').toString();
+            }
+            final compObj = rawB['company'];
+            cId = _extractId(compObj);
+            if (compObj is Map) {
+              cName = (compObj['name'] ?? '').toString();
+            }
+            break;
+          }
+        }
+      } catch (e) {
+        debugPrint('Failed to resolve company from branch $bId: $e');
+      }
+    }
+
+    _activeBranchId = bId;
+    _activeBranchName = bName;
+    _activeCompanyId = cId;
+    _activeCompanyName = cName;
+
+    // 2. Fetch Stock Categories (isStock: true) and strictly filter by active branch's company
     final allCats = await ApiService.instance.fetchCategories(
       onlyStock: true,
       forceRefresh: true,
     );
 
     List<Map<String, dynamic>> resolvedCats = [];
-    for (var cat in allCats) {
-      if (cat is Map) {
-        resolvedCats.add(Map<String, dynamic>.from(cat));
+    if (_activeCompanyId.isNotEmpty) {
+      for (var cat in allCats) {
+        if (cat is! Map) continue;
+        final catCompanyIds = _extractCompanyIds(cat['company']);
+        if (catCompanyIds.contains(_activeCompanyId)) {
+          resolvedCats.add(Map<String, dynamic>.from(cat));
+        }
+      }
+    } else if (_activeBranchId.isEmpty) {
+      for (var cat in allCats) {
+        if (cat is Map) {
+          resolvedCats.add(Map<String, dynamic>.from(cat));
+        }
       }
     }
 
@@ -560,7 +690,11 @@ class _ChefCategoryManagementScreenState
                   ? (_activeKitchenName.isNotEmpty
                       ? 'Kitchen: $_activeKitchenName'
                       : 'Kitchen Order Management')
-                  : 'Stock Fulfillment Categories',
+                  : (_activeCompanyName.isNotEmpty
+                      ? 'Branch: ${_activeBranchName.isNotEmpty ? _activeBranchName : '-'} • $_activeCompanyName'
+                      : (_activeBranchName.isNotEmpty
+                          ? 'Branch: $_activeBranchName'
+                          : 'Stock Fulfillment Categories')),
               style: TextStyle(
                 fontSize: 12,
                 color: Colors.white.withOpacity(0.85),
@@ -602,7 +736,7 @@ class _ChefCategoryManagementScreenState
                   children: [
                     if (isKitchen && _branchKitchens.isNotEmpty)
                       _buildKitchenSelector(primaryColor),
-                    if (_activeKitchenId.isNotEmpty) ...[
+                    if (_activeKitchenId.isNotEmpty || !isKitchen) ...[
                       _buildHeaderBanner(primaryColor),
                       _buildSearchBar(),
                     ],
@@ -795,28 +929,37 @@ class _ChefCategoryManagementScreenState
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              Icon(
-                widget.mode == ChefCategoryMode.kitchen
-                    ? Icons.restaurant_rounded
-                    : Icons.inventory_2_rounded,
-                color: primaryColor,
-                size: 20,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                widget.mode == ChefCategoryMode.kitchen
-                    ? 'Assigned Kitchen Categories'
-                    : 'All Available Stock Categories',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                  color: primaryColor.withOpacity(0.95),
+          Expanded(
+            child: Row(
+              children: [
+                Icon(
+                  widget.mode == ChefCategoryMode.kitchen
+                      ? Icons.restaurant_rounded
+                      : Icons.inventory_2_rounded,
+                  color: primaryColor,
+                  size: 20,
                 ),
-              ),
-            ],
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.mode == ChefCategoryMode.kitchen
+                        ? 'Assigned Kitchen Categories'
+                        : (_activeCompanyName.isNotEmpty
+                            ? '$_activeCompanyName Stock Categories'
+                            : 'Stock Categories'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                      color: primaryColor.withOpacity(0.95),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
+          const SizedBox(width: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
