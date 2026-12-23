@@ -66,8 +66,6 @@ class TrackerRealtimeService {
     try {
       final candidateHosts = <String>[
         'bfc.theblackforestcakes.com',
-        'app.theblackforestcakes.com',
-        'admin.theblackforestcakes.com',
       ];
 
       io.WebSocket? connectedSocket;
