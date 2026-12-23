@@ -281,19 +281,6 @@ class _SupervisorInvoicePageState extends State<SupervisorInvoicePage>
     final allBranchesToShow =
         pendingBranches.isNotEmpty ? pendingBranches : _branches;
 
-    final totalPreparedQty = _branches.fold<double>(
-      0,
-      (sum, b) => sum + ((b['preparedQty'] ?? 0) as num).toDouble(),
-    );
-    final totalConfirmedQty = _branches.fold<double>(
-      0,
-      (sum, b) => sum + ((b['confirmedQty'] ?? 0) as num).toDouble(),
-    );
-    final totalRemainingQty = _branches.fold<double>(
-      0,
-      (sum, b) => sum + ((b['remainingToBillQty'] ?? 0) as num).toDouble(),
-    );
-
     return CommonScaffold(
       title: 'Invoices',
       actions: [
@@ -315,37 +302,6 @@ class _SupervisorInvoicePageState extends State<SupervisorInvoicePage>
       ],
       body: Column(
         children: [
-          Container(
-            color: const Color(0xFF0F172A),
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-            child: Row(
-              children: [
-                _summaryChip(
-                  'Prepared',
-                  '${_fmtQty(totalPreparedQty)} pcs',
-                  const Color(0xFF38BDF8),
-                ),
-                const SizedBox(width: 8),
-                _summaryChip(
-                  'Confirmed',
-                  '${_fmtQty(totalConfirmedQty)} pcs',
-                  const Color(0xFF4ADE80),
-                ),
-                const SizedBox(width: 8),
-                _summaryChip(
-                  'To Bill',
-                  '${_fmtQty(totalRemainingQty)} pcs',
-                  const Color(0xFFFBBF24),
-                ),
-                const SizedBox(width: 8),
-                _summaryChip(
-                  'Generated',
-                  '${_generatedInvoices.length}',
-                  const Color(0xFFC084FC),
-                ),
-              ],
-            ),
-          ),
           Material(
             color: Colors.white,
             elevation: 1,
@@ -400,43 +356,6 @@ class _SupervisorInvoicePageState extends State<SupervisorInvoicePage>
     );
   }
 
-  Widget _summaryChip(String label, String value, Color accent) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: accent.withValues(alpha: 0.35)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label,
-              style: const TextStyle(
-                color: Color(0xFF94A3B8),
-                fontSize: 10.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: accent,
-                fontSize: 13,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildPendingTab(List<Map<String, dynamic>> list) {
     if (list.isEmpty) {
       return const Center(
@@ -449,7 +368,7 @@ class _SupervisorInvoicePageState extends State<SupervisorInvoicePage>
     return RefreshIndicator(
       onRefresh: _fetchSummary,
       child: ListView.builder(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(14),
         itemCount: list.length,
         itemBuilder: (context, index) {
           final b = list[index];
@@ -460,51 +379,103 @@ class _SupervisorInvoicePageState extends State<SupervisorInvoicePage>
           final remQty = ((b['remainingToBillQty'] ?? 0) as num).toDouble();
           final hasPending = remQty > 0;
 
-          return Card(
-            margin: const EdgeInsets.only(bottom: 10),
-            elevation: 2,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
+          return Container(
+            margin: const EdgeInsets.only(bottom: 14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: hasPending
+                    ? const Color(0xFFE2E8F0)
+                    : const Color(0xFFBBF7D0),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF0F172A).withValues(alpha: 0.06),
+                  blurRadius: 10,
+                  offset: const Offset(0, 4),
+                ),
+              ],
             ),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+            child: Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                  decoration: BoxDecoration(
+                    color: hasPending
+                        ? const Color(0xFF0F172A)
+                        : const Color(0xFF14532D),
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(13),
+                    ),
+                  ),
+                  child: Row(
                     children: [
+                      Container(
+                        padding: const EdgeInsets.all(7),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(
+                          Icons.confirmation_number_outlined,
+                          color: Colors.white,
+                          size: 18,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
                       Expanded(
-                        child: Text(
-                          branchName,
-                          style: const TextStyle(
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF0F172A),
-                          ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              branchName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '$orderCount Orders  •  $genCount Invoices Generated',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: Color(0xFFCBD5E1),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
+                          horizontal: 9,
+                          vertical: 4,
                         ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFF1F5F9),
-                          borderRadius: BorderRadius.circular(8),
+                          color: hasPending
+                              ? const Color(0xFFF59E0B)
+                              : const Color(0xFF22C55E),
+                          borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
-                          '$orderCount Orders • $genCount Bills',
+                          hasPending ? 'TO BILL' : 'BILLED',
                           style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF475569),
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                            letterSpacing: 0.5,
                           ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
-                  Row(
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                  child: Row(
                     children: [
                       Expanded(
                         child: _metricBox(
@@ -515,7 +486,7 @@ class _SupervisorInvoicePageState extends State<SupervisorInvoicePage>
                           const Color(0xFFF0F9FF),
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: _metricBox(
                           'Confirmed',
@@ -527,34 +498,52 @@ class _SupervisorInvoicePageState extends State<SupervisorInvoicePage>
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
-                  Row(
+                ),
+                _buildTicketTearLine(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+                  child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        hasPending
-                            ? 'Ready to Bill: ${_fmtQty(remQty)} pcs'
-                            : 'All confirmed items invoiced',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: hasPending
-                              ? const Color(0xFFB45309)
-                              : const Color(0xFF15803D),
-                        ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            hasPending ? 'READY TO BILL' : 'STATUS',
+                            style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.6,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            hasPending
+                                ? '${_fmtQty(remQty)} pcs pending'
+                                : 'All confirmed invoiced',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: hasPending
+                                  ? const Color(0xFFB45309)
+                                  : const Color(0xFF15803D),
+                            ),
+                          ),
+                        ],
                       ),
                       ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
                           backgroundColor: hasPending
-                              ? const Color(0xFF0F172A)
+                              ? const Color(0xFF16A34A)
                               : Colors.grey[400],
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
+                            horizontal: 14,
+                            vertical: 10,
                           ),
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(10),
                           ),
                         ),
                         onPressed: hasPending
@@ -570,7 +559,7 @@ class _SupervisorInvoicePageState extends State<SupervisorInvoicePage>
                                 if (mounted) _fetchSummary();
                               }
                             : null,
-                        icon: const Icon(Icons.receipt_long, size: 16),
+                        icon: const Icon(Icons.receipt_long, size: 17),
                         label: const Text(
                           'Generate Invoice',
                           style: TextStyle(
@@ -581,11 +570,61 @@ class _SupervisorInvoicePageState extends State<SupervisorInvoicePage>
                       ),
                     ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildTicketTearLine() {
+    return SizedBox(
+      height: 18,
+      child: Row(
+        children: [
+          Container(
+            width: 9,
+            height: 18,
+            decoration: BoxDecoration(
+              color: Colors.grey[100],
+              borderRadius: const BorderRadius.horizontal(
+                right: Radius.circular(9),
+              ),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+          ),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final dashCount = (constraints.maxWidth / 9).floor();
+                return Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: List.generate(
+                    dashCount,
+                    (_) => Container(
+                      width: 5,
+                      height: 1.2,
+                      color: const Color(0xFFCBD5E1),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          Container(
+            width: 9,
+            height: 18,
+            decoration: BoxDecoration(
+              color: Colors.grey[100],
+              borderRadius: const BorderRadius.horizontal(
+                left: Radius.circular(9),
+              ),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -713,6 +752,7 @@ class _SupervisorInvoicePageState extends State<SupervisorInvoicePage>
                 await StockInvoiceHelper.openInvoiceActionsSheet(
                   context,
                   initialBillNumber: invNo,
+                  lockedOnly: true,
                   branchId: branchId,
                   branchName: branchName,
                   fromDate: _selectedDate,

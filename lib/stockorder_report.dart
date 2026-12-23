@@ -4468,26 +4468,6 @@ class _StockOrderReportPageState extends State<StockOrderReportPage> {
             ),
           ),
           const SizedBox(width: 10),
-          if (isSupervisor &&
-              selectedBranchId.isNotEmpty &&
-              selectedBranchId != 'ALL')
-            IconButton(
-              icon: const Icon(Icons.receipt_long, color: Colors.amberAccent),
-              tooltip: 'A4 Tax Invoice (Print / Download / Share)',
-              onPressed: () {
-                final branchObj = branches.cast<Map<String, String>?>().firstWhere(
-                      (b) => b?['id'] == selectedBranchId,
-                      orElse: () => null,
-                    );
-                StockInvoiceHelper.openInvoiceActionsSheet(
-                  context,
-                  branchId: selectedBranchId,
-                  branchName: branchObj?['name'],
-                  fromDate: fromDate,
-                  toDate: toDate,
-                );
-              },
-            ),
           IconButton(
             icon: const Icon(Icons.refresh),
             onPressed: _handleFullRefresh,

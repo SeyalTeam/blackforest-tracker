@@ -25,6 +25,7 @@ class StockInvoiceHelper {
     BuildContext context, {
     String? invoiceNumber,
     String? initialBillNumber,
+    bool lockedOnly = false,
     String? branchId,
     String? branchName,
     DateTime? fromDate,
@@ -72,6 +73,7 @@ class StockInvoiceHelper {
                     : 'Stock Order Tax Invoice')),
         queryParams: queryParams,
         initialBillNumber: cleanBill,
+        lockedOnly: lockedOnly || cleanBill.isNotEmpty,
       ),
     );
   }
@@ -378,11 +380,13 @@ class _StockOrderInvoiceBottomSheet extends StatefulWidget {
   final String titleLabel;
   final Map<String, String> queryParams;
   final String initialBillNumber;
+  final bool lockedOnly;
 
   const _StockOrderInvoiceBottomSheet({
     required this.titleLabel,
     required this.queryParams,
     this.initialBillNumber = '',
+    this.lockedOnly = false,
   });
 
   @override
@@ -396,7 +400,7 @@ class _StockOrderInvoiceBottomSheetState
   bool _busyAction = false;
   String? _error;
   Map<String, dynamic>? _invoiceData;
-  String _gstMode = 'auto';
+  final String _gstMode = 'auto';
   String _selectedBillNumber = '';
 
   @override
@@ -426,6 +430,27 @@ class _StockOrderInvoiceBottomSheetState
       final data =
           await StockInvoiceHelper.fetchInvoiceJson(_buildCurrentParams());
       if (!mounted) return;
+      final items = (data['items'] as List?) ?? [];
+      final history = (data['history'] as List?) ?? [];
+      if (_selectedBillNumber.isEmpty &&
+          data['isPreview'] == true &&
+          items.isEmpty &&
+          history.isNotEmpty) {
+        final latestBill =
+            ((history.first as Map)['invoiceNumber'] ?? '').toString();
+        if (latestBill.isNotEmpty) {
+          _selectedBillNumber = latestBill;
+          final lockedData = await StockInvoiceHelper.fetchInvoiceJson(
+            _buildCurrentParams(),
+          );
+          if (!mounted) return;
+          setState(() {
+            _invoiceData = lockedData;
+            _loading = false;
+          });
+          return;
+        }
+      }
       setState(() {
         _invoiceData = data;
         _loading = false;
@@ -898,29 +923,6 @@ class _StockOrderInvoiceBottomSheetState
                             ],
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        DropdownButton<String>(
-                          value: _gstMode,
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'auto',
-                              child: Text('Branch Default GST'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'inclusive',
-                              child: Text('Inclusive GST'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'exclusive',
-                              child: Text('Exclusive (+ GST)'),
-                            ),
-                          ],
-                          onChanged: (val) {
-                            if (val == null) return;
-                            setState(() => _gstMode = val);
-                            _loadInvoice();
-                          },
-                        ),
                       ],
                     ),
                     const Divider(height: 20),
@@ -939,22 +941,26 @@ class _StockOrderInvoiceBottomSheetState
                         scrollDirection: Axis.horizontal,
                         child: Row(
                           children: [
-                            ChoiceChip(
-                              label: const Text('New Challan (Unbilled)'),
-                              selected: _selectedBillNumber.isEmpty,
-                              onSelected: (_) {
-                                if (_selectedBillNumber.isEmpty) return;
-                                setState(() => _selectedBillNumber = '');
-                                _loadInvoice();
-                              },
-                            ),
+                            if (!widget.lockedOnly)
+                              ChoiceChip(
+                                label: const Text('New Challan (Unbilled)'),
+                                selected: _selectedBillNumber.isEmpty,
+                                onSelected: (_) {
+                                  if (_selectedBillNumber.isEmpty) return;
+                                  setState(() => _selectedBillNumber = '');
+                                  _loadInvoice();
+                                },
+                              ),
                             ...((_invoiceData?['history'] as List?) ?? [])
                                 .map((raw) {
                               final h = raw as Map;
                               final bNo = (h['invoiceNumber'] ?? '').toString();
                               final q = h['totalQty'] ?? 0;
                               return Padding(
-                                padding: const EdgeInsets.only(left: 6),
+                                padding: EdgeInsets.only(
+                                  left: widget.lockedOnly ? 0 : 6,
+                                  right: widget.lockedOnly ? 6 : 0,
+                                ),
                                 child: ChoiceChip(
                                   label: Text('$bNo ($q qty)'),
                                   selected: _selectedBillNumber == bNo,
@@ -1024,6 +1030,31 @@ class _StockOrderInvoiceBottomSheetState
                         ),
                       ),
                     const Divider(height: 24),
+                    if (((_invoiceData?['discountPercentage'] ?? 0) as num) > 0 ||
+                        ((totals['totalDiscountAmount'] ?? 0) as num) > 0) ...[
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Branch Discount (${_invoiceData?['discountPercentage'] ?? 0}%)',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: Color(0xFF15803D),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            '- ₹${_fmtMoney(totals['totalDiscountAmount'])}',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: Color(0xFF15803D),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                    ],
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
