@@ -233,6 +233,7 @@ class StockInvoiceHelper {
     await Printing.layoutPdf(
       name: '${safeName}_factory_invoice.pdf',
       format: PdfPageFormat.a4,
+      dynamicLayout: false,
       onLayout: (_) async => pdfBytes,
     );
   }

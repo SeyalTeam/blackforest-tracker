@@ -407,14 +407,17 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
 
     final is3Up = _labelSize == '3up_35x22';
     if (is3Up) {
-      // 3-across 35x22mm stickers on ~110mm roll (203 dpi: 1mm = 8 dots)
+      // 3-across 35x22mm stickers on 105mm roll (203 dpi: 1mm = 8 dots => 840x176 dots)
       final cmd = StringBuffer()
-        ..writeln('SIZE 110 mm,22 mm')
+        ..writeln('SIZE 105 mm,22 mm')
         ..writeln('GAP 2 mm,0 mm')
-        ..writeln('DIRECTION 1');
+        ..writeln('SPEED 4')
+        ..writeln('DENSITY 12')
+        ..writeln('DIRECTION 0')
+        ..writeln('REFERENCE 0,0');
       final rows = (copies / 3).ceil();
       int remaining = copies;
-      const colXs = [12, 300, 588];
+      const colXs = [16, 296, 576];
 
       for (int r = 0; r < rows; r++) {
         cmd.writeln('CLS');
@@ -426,27 +429,27 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
                 name.length > 13 ? '${name.substring(0, 12)}.' : name;
             cmd
               ..writeln('QRCODE $x,18,M,3,A,0,"$qrData"')
-              ..writeln('TEXT ${x + 128},14,"1",0,1,1,"$shortName"')
-              ..writeln('TEXT ${x + 128},42,"2",0,1,1,"Rs.$priceShort"')
-              ..writeln('TEXT ${x + 128},76,"1",0,1,1,"PKD:$pkdDot"')
-              ..writeln('TEXT ${x + 128},102,"1",0,1,1,"EXP:$expDot"');
+              ..writeln('TEXT ${x + 124},14,"1",0,1,1,"$shortName"')
+              ..writeln('TEXT ${x + 124},42,"2",0,1,1,"Rs.$priceShort"')
+              ..writeln('TEXT ${x + 124},76,"1",0,1,1,"PKD:$pkdDot"')
+              ..writeln('TEXT ${x + 124},102,"1",0,1,1,"EXP:$expDot"');
           } else {
             final shortName =
                 name.length > 20 ? '${name.substring(0, 19)}.' : name;
             cmd
-              ..writeln('TEXT $x,8,"2",0,1,1,"BLACKFOREST CAKES"')
-              ..writeln('BARCODE $x,32,"128",26,0,0,1,2,"$barcodeVal"')
-              ..writeln('TEXT $x,64,"2",0,1,1,"$shortName"')
-              ..writeln('TEXT $x,88,"1",0,1,1,"NET WT : $netWt"')
-              ..writeln('TEXT $x,106,"1",0,1,1,"PKD : $pkdDot"')
-              ..writeln('TEXT $x,124,"1",0,1,1,"EXP : $expDot"')
-              ..writeln('TEXT $x,144,"3",0,1,1,"Rs.$priceFixed"');
+              ..writeln('TEXT $x,8,"1",0,1,1,"BLACKFOREST CAKES"')
+              ..writeln('BARCODE $x,24,"128",28,0,0,1,2,"$barcodeVal"')
+              ..writeln('TEXT $x,58,"2",0,1,1,"$shortName"')
+              ..writeln('TEXT $x,84,"1",0,1,1,"NET WT : $netWt"')
+              ..writeln('TEXT $x,102,"1",0,1,1,"PKD : $pkdDot"')
+              ..writeln('TEXT $x,120,"1",0,1,1,"EXP : $expDot"')
+              ..writeln('TEXT $x,138,"3",0,1,1,"Rs.$priceFixed"');
           }
         }
         cmd.writeln('PRINT 1,1');
         remaining -= colsInRow;
       }
-      return utf8.encode(cmd.toString().replaceAll('\n', '\r\n'));
+      return List<int>.from(utf8.encode(cmd.toString().replaceAll('\n', '\r\n')));
     }
 
     final parts = _labelSize.split('x');
@@ -456,7 +459,10 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
     final cmd = StringBuffer()
       ..writeln('SIZE $wMm mm,$hMm mm')
       ..writeln('GAP 2 mm,0 mm')
-      ..writeln('DIRECTION 1')
+      ..writeln('SPEED 4')
+      ..writeln('DENSITY 12')
+      ..writeln('DIRECTION 0')
+      ..writeln('REFERENCE 0,0')
       ..writeln('CLS');
 
     if (_labelStyle == 'qr') {
@@ -490,7 +496,110 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
     }
     cmd.writeln('PRINT $copies,1');
 
-    return utf8.encode(cmd.toString().replaceAll('\n', '\r\n'));
+    return List<int>.from(utf8.encode(cmd.toString().replaceAll('\n', '\r\n')));
+  }
+
+  List<int> _buildCpclLabelBytes(
+    Map<String, dynamic> item, {
+    int copies = 1,
+  }) {
+    final name = (item['productName'] ?? 'Product')
+        .toString()
+        .toUpperCase()
+        .replaceAll('"', "'")
+        .replaceAll(RegExp(r'[^\x20-\x7E]'), ' ')
+        .trim();
+    final priceNum = (item['price'] is num)
+        ? (item['price'] as num).toDouble()
+        : double.tryParse('${item['price']}') ?? 0.0;
+    final priceFixed = priceNum.toStringAsFixed(2);
+    final pkdDot = DateFormat('dd.MM.yyyy').format(_selectedDate);
+    final expDays = ((item['expiryDays'] ?? 0) as num).toInt();
+    final expDate =
+        _selectedDate.add(Duration(days: expDays > 0 ? expDays : 0));
+    final expDot = DateFormat('dd.MM.yyyy').format(expDate);
+    final netWt = (item['netWt'] ?? '').toString().trim();
+    final rawCode = (item['upc'] ?? '').toString().trim();
+    final barcodeVal = (rawCode.isNotEmpty ? rawCode : '${item['productId']}')
+        .replaceAll('"', '')
+        .replaceAll(RegExp(r'[^\x20-\x7E]'), '');
+    final qrData = _buildQrPayload(item).replaceAll('"', "'");
+
+    final is3Up = _labelSize == '3up_35x22';
+    final parts = _labelSize.split('x');
+    final wMm = is3Up ? 105 : (int.tryParse(parts.first) ?? 50);
+    final hMm = is3Up ? 22 : (parts.length > 1 ? (int.tryParse(parts[1]) ?? 30) : 30);
+    final wDots = wMm * 8;
+    final hDots = hMm * 8;
+
+    final cmd = StringBuffer();
+    if (is3Up) {
+      final rows = (copies / 3).ceil();
+      int remaining = copies;
+      const colXs = [16, 296, 576];
+      for (int r = 0; r < rows; r++) {
+        cmd.writeln('! 0 200 200 $hDots 1');
+        cmd.writeln('PAGE-WIDTH $wDots');
+        final colsInRow = remaining >= 3 ? 3 : remaining;
+        for (int c = 0; c < colsInRow; c++) {
+          final x = colXs[c];
+          if (_labelStyle == 'qr') {
+            final shortName =
+                name.length > 13 ? '${name.substring(0, 12)}.' : name;
+            cmd
+              ..writeln('B QR $x 16 M 2 U 3')
+              ..writeln('MA,$qrData')
+              ..writeln('ENDQR')
+              ..writeln('TEXT 7 0 ${x + 124} 14 $shortName')
+              ..writeln('TEXT 7 0 ${x + 124} 42 Rs.$priceFixed')
+              ..writeln('TEXT 7 0 ${x + 124} 74 PKD:$pkdDot')
+              ..writeln('TEXT 7 0 ${x + 124} 100 EXP:$expDot');
+          } else {
+            final shortName =
+                name.length > 20 ? '${name.substring(0, 19)}.' : name;
+            cmd
+              ..writeln('TEXT 7 0 $x 8 BLACKFOREST CAKES')
+              ..writeln('BARCODE 128 1 1 26 $x 26 $barcodeVal')
+              ..writeln('TEXT 7 0 $x 58 $shortName')
+              ..writeln('TEXT 7 0 $x 84 NET WT : $netWt')
+              ..writeln('TEXT 7 0 $x 104 PKD : $pkdDot')
+              ..writeln('TEXT 7 0 $x 124 EXP : $expDot')
+              ..writeln('TEXT 4 0 $x 144 Rs.$priceFixed');
+          }
+        }
+        cmd.writeln('GAP-SENSE');
+        cmd.writeln('FORM');
+        cmd.writeln('PRINT');
+        remaining -= colsInRow;
+      }
+    } else {
+      cmd.writeln('! 0 200 200 $hDots $copies');
+      cmd.writeln('PAGE-WIDTH $wDots');
+      if (_labelStyle == 'qr') {
+        cmd
+          ..writeln('B QR 14 16 M 2 U 4')
+          ..writeln('MA,$qrData')
+          ..writeln('ENDQR')
+          ..writeln('TEXT 7 0 170 20 $name')
+          ..writeln('TEXT 4 0 170 54 Rs.$priceFixed')
+          ..writeln('TEXT 7 0 170 96 PKD:$pkdDot')
+          ..writeln('TEXT 7 0 170 124 EXP:$expDot');
+      } else {
+        cmd
+          ..writeln('TEXT 7 0 16 10 BLACKFOREST CAKES')
+          ..writeln('BARCODE 128 1 1 28 16 34 $barcodeVal')
+          ..writeln('TEXT 7 0 16 68 $name')
+          ..writeln('TEXT 7 0 16 96 NET WT : $netWt')
+          ..writeln('TEXT 7 0 16 118 PKD : $pkdDot')
+          ..writeln('TEXT 7 0 16 140 EXP : $expDot')
+          ..writeln('TEXT 4 0 16 162 Rs.$priceFixed');
+      }
+      cmd.writeln('GAP-SENSE');
+      cmd.writeln('FORM');
+      cmd.writeln('PRINT');
+    }
+    return List<int>.from(
+        utf8.encode(cmd.toString().replaceAll('\n', '\r\n')));
   }
 
   List<int> _buildEscPosBytes(
@@ -640,9 +749,9 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
                           borderRadius: BorderRadius.circular(10),
                         ),
                       ),
-                      icon: const Icon(Icons.science_outlined, size: 16),
+                      icon: const Icon(Icons.print_outlined, size: 16),
                       label: const Text(
-                        'Sample',
+                        'Test',
                         style: TextStyle(
                             fontSize: 12, fontWeight: FontWeight.w700),
                       ),
@@ -784,7 +893,7 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
                                     Text(
                                       _printerProtocol == 'escpos'
                                           ? 'Receipt (ESC/POS)'
-                                          : 'Label (TSPL) • ${_labelStyle == 'barcode' ? 'Barcode' : 'QR'} • ${labelSizeName(_labelSize)}',
+                                          : '${_printerProtocol == 'cpcl' ? 'Label (CPCL)' : 'Label (TSPL)'} • ${_labelStyle == 'barcode' ? 'Barcode' : 'QR'} • ${labelSizeName(_labelSize)}',
                                       style: const TextStyle(
                                         fontSize: 11.5,
                                         color: Color(0xFF64748B),
@@ -837,6 +946,18 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
                                     },
                                   ),
                                   ChoiceChip(
+                                    label: const Text('Label (CPCL)'),
+                                    selected: _printerProtocol == 'cpcl',
+                                    onSelected: (_) async {
+                                      final prefs =
+                                          await SharedPreferences.getInstance();
+                                      await prefs.setString(
+                                          'label_protocol', 'cpcl');
+                                      setState(() => _printerProtocol = 'cpcl');
+                                      setModalState(() {});
+                                    },
+                                  ),
+                                  ChoiceChip(
                                     label: const Text('Receipt (ESC/POS)'),
                                     selected: _printerProtocol == 'escpos',
                                     onSelected: (_) async {
@@ -851,7 +972,8 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
                                   ),
                                 ],
                               ),
-                              if (_printerProtocol == 'tspl') ...[
+                              if (_printerProtocol == 'tspl' ||
+                                  _printerProtocol == 'cpcl') ...[
                                 const SizedBox(height: 12),
                                 const Text(
                                   'LABEL STYLE',
@@ -1194,6 +1316,57 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
     );
   }
 
+  Future<void> _writeBtBytesWithReconnect(List<int> bytes) async {
+    final plainBytes = List<int>.from(bytes);
+    Future<bool> sendChunked() async {
+      const chunkSize = 512;
+      if (plainBytes.length <= chunkSize) {
+        return PrintBluetoothThermal.writeBytes(plainBytes);
+      }
+      for (int i = 0; i < plainBytes.length; i += chunkSize) {
+        final end =
+            (i + chunkSize < plainBytes.length) ? i + chunkSize : plainBytes.length;
+        final ok = await PrintBluetoothThermal.writeBytes(
+          List<int>.from(plainBytes.sublist(i, end)),
+        );
+        if (!ok) return false;
+        await Future.delayed(const Duration(milliseconds: 30));
+      }
+      return true;
+    }
+
+    var connected = await PrintBluetoothThermal.connectionStatus;
+    if (!connected && (_btMac ?? '').isNotEmpty) {
+      connected = await PrintBluetoothThermal.connect(
+        macPrinterAddress: _btMac!,
+      );
+    }
+
+    bool ok = connected ? await sendChunked() : false;
+    if (!ok && (_btMac ?? '').isNotEmpty) {
+      // Recover stale RFCOMM socket by forcing a fresh reconnect
+      try {
+        await PrintBluetoothThermal.disconnect;
+      } catch (_) {}
+      await Future.delayed(const Duration(milliseconds: 500));
+      connected = await PrintBluetoothThermal.connect(
+        macPrinterAddress: _btMac!,
+      );
+      if (connected) {
+        ok = await sendChunked();
+      }
+    }
+
+    if (!connected) {
+      throw Exception(
+        'Could not connect to printer (${_btName ?? _btMac}). Ensure it is ON.',
+      );
+    }
+    if (!ok) {
+      throw Exception('Failed to write bytes to printer.');
+    }
+  }
+
   Future<void> _printSampleLabel({
     String? overrideWifiIp,
     int? overrideWifiPort,
@@ -1246,7 +1419,9 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
     try {
       final bytes = _printerProtocol == 'escpos'
           ? _buildEscPosBytes(sampleItem, copies: 1)
-          : _buildTsplLabelBytes(sampleItem, copies: 1);
+          : _printerProtocol == 'cpcl'
+              ? _buildCpclLabelBytes(sampleItem, copies: 1)
+              : _buildTsplLabelBytes(sampleItem, copies: 1);
 
       if (useWifi) {
         final socket = await Socket.connect(
@@ -1258,21 +1433,7 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
         await socket.flush();
         await socket.close();
       } else {
-        var connected = btAlreadyConnected;
-        if (!connected && (_btMac ?? '').isNotEmpty) {
-          connected = await PrintBluetoothThermal.connect(
-            macPrinterAddress: _btMac!,
-          );
-        }
-        if (!connected) {
-          throw Exception(
-            'Could not connect to printer (${_btName ?? _btMac}). Ensure it is ON.',
-          );
-        }
-        final ok = await PrintBluetoothThermal.writeBytes(bytes);
-        if (!ok) {
-          throw Exception('Failed to write sample bytes to printer.');
-        }
+        await _writeBtBytesWithReconnect(bytes);
       }
       report('Sample sticker printed!');
     } catch (e) {
@@ -1299,7 +1460,9 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
     try {
       final bytes = _printerProtocol == 'escpos'
           ? _buildEscPosBytes(item, copies: copies)
-          : _buildTsplLabelBytes(item, copies: copies);
+          : _printerProtocol == 'cpcl'
+              ? _buildCpclLabelBytes(item, copies: copies)
+              : _buildTsplLabelBytes(item, copies: copies);
 
       if (_connType == 'wifi') {
         final socket = await Socket.connect(
@@ -1311,21 +1474,7 @@ class _ChefQrPrintingPageState extends State<ChefQrPrintingPage> {
         await socket.flush();
         await socket.close();
       } else {
-        var connected = await PrintBluetoothThermal.connectionStatus;
-        if (!connected) {
-          connected = await PrintBluetoothThermal.connect(
-            macPrinterAddress: _btMac!,
-          );
-        }
-        if (!connected) {
-          throw Exception(
-            'Could not connect to printer (${_btName ?? _btMac}). Ensure it is ON.',
-          );
-        }
-        final ok = await PrintBluetoothThermal.writeBytes(bytes);
-        if (!ok) {
-          throw Exception('Failed to write bytes to printer.');
-        }
+        await _writeBtBytesWithReconnect(bytes);
       }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
