@@ -40,6 +40,7 @@ import 'stock_invoice_helper.dart';
 import 'supervisor_invoice_page.dart';
 import 'tracker_realtime_service.dart';
 import 'chef_category_management_screen.dart';
+import 'chef_qr_printing_page.dart';
 import 'chef_cleaning_audit_dialog.dart';
 import 'chef_products_menu_page.dart';
 import 'app_grid_settings.dart';
@@ -2759,6 +2760,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ).then((_) => _fetchChefTargetCount());
                   },
                   badgeCount: _chefTargetCount,
+                ),
+                _buildChefGridItemWithBadge(
+                  context,
+                  title: 'QR Printing',
+                  icon: Icons.qr_code_2_rounded,
+                  color: Colors.indigo,
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => ChefQrPrintingPage(
+                          categoryIds: _userStockCategoryIds,
+                        ),
+                      ),
+                    );
+                  },
+                  badgeCount: 0,
                 ),
               ],
             ),

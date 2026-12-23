@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:intl/intl.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'api_service.dart';
 import 'app_http.dart' as http;
@@ -284,6 +285,11 @@ class _SupervisorInvoicePageState extends State<SupervisorInvoicePage>
     return CommonScaffold(
       title: 'Invoices',
       actions: [
+        IconButton(
+          icon: const Icon(Icons.qr_code_scanner),
+          tooltip: 'Scan Invoice QR',
+          onPressed: _openQrScanner,
+        ),
         TextButton.icon(
           onPressed: _pickDate,
           icon: const Icon(Icons.calendar_today, size: 16, color: Colors.white),
@@ -762,6 +768,289 @@ class _SupervisorInvoicePageState extends State<SupervisorInvoicePage>
             ),
           );
         },
+      ),
+    );
+  }
+
+  Future<void> _openQrScanner() async {
+    final scanned = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const _InvoiceQrScannerPage(),
+      ),
+    );
+    if (!mounted || scanned == null || scanned.trim().isEmpty) return;
+
+    String billNo = scanned.trim();
+    final parsedUri = Uri.tryParse(billNo);
+    if (parsedUri != null && parsedUri.queryParameters['bill'] != null) {
+      billNo = parsedUri.queryParameters['bill']!.trim();
+    }
+
+    if (billNo.isEmpty) return;
+    await _verifyAndShowQrResult(billNo);
+  }
+
+  Future<void> _verifyAndShowQrResult(String billNo) async {
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()),
+    );
+    try {
+      final headers = await _headers();
+      final uri = Uri.parse(
+        '${ApiService.baseUrl}/reports/stock-order/invoice/verify',
+      ).replace(queryParameters: {'bill': billNo, 'format': 'json'});
+      final res = await http
+          .get(uri, headers: headers)
+          .timeout(const Duration(seconds: 20));
+      if (!mounted) return;
+      Navigator.pop(context);
+
+      final decoded = jsonDecode(res.body) as Map;
+      final found = decoded['found'] == true;
+      final verified = decoded['verified'] == true;
+      final branchName = (decoded['branchName'] ?? 'Branch').toString();
+      final branchId = (decoded['branchId'] ?? '').toString();
+      final totalQty = decoded['totalQty'] ?? 0;
+      final grandTotal = decoded['grandTotal'] ?? 0;
+      final steps = (decoded['steps'] as Map?) ?? {};
+
+      Widget stepRow(String title, Map? s) {
+        final ok = s?['ok'] == true;
+        final by = (s?['by'] ?? '').toString().trim();
+        return Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    if (by.isNotEmpty)
+                      Text(
+                        'By: $by',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: ok
+                      ? const Color(0xFFDCFCE7)
+                      : const Color(0xFFFEE2E2),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  ok ? '✓ Verified' : '✕ Pending',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.bold,
+                    color: ok
+                        ? const Color(0xFF15803D)
+                        : const Color(0xFFB91C1C),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          contentPadding: const EdgeInsets.all(20),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                verified ? Icons.verified_rounded : Icons.cancel_rounded,
+                size: 56,
+                color: verified
+                    ? const Color(0xFF16A34A)
+                    : const Color(0xFFDC2626),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                verified ? 'VERIFIED INVOICE' : 'NOT VERIFIED',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: verified
+                      ? const Color(0xFF15803D)
+                      : const Color(0xFFB91C1C),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                !found
+                    ? (decoded['message'] ?? 'Invoice not found').toString()
+                    : (verified
+                        ? 'All 3-step verifications completed'
+                        : '3-step verification is incomplete'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569)),
+              ),
+              if (found) ...[
+                const SizedBox(height: 14),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0F172A),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '$billNo  •  $branchName',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '${_fmtQty(totalQty)} pcs  •  ₹${_fmtMoney(grandTotal)}',
+                        style: const TextStyle(
+                          color: Color(0xFFCBD5E1),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                stepRow('1. Supervisor', steps['supervisor'] as Map?),
+                stepRow('2. Watcher', steps['watcher'] as Map?),
+                stepRow('3. Manager', steps['manager'] as Map?),
+              ],
+            ],
+          ),
+          actions: [
+            if (found)
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  StockInvoiceHelper.openInvoiceActionsSheet(
+                    context,
+                    initialBillNumber: billNo,
+                    lockedOnly: true,
+                    branchId: branchId,
+                    branchName: branchName,
+                    fromDate: _selectedDate,
+                    toDate: _selectedDate,
+                  );
+                },
+                child: const Text('View Invoice'),
+              ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Verification check failed: $e'),
+          backgroundColor: Colors.red[700],
+        ),
+      );
+    }
+  }
+}
+
+class _InvoiceQrScannerPage extends StatefulWidget {
+  const _InvoiceQrScannerPage();
+
+  @override
+  State<_InvoiceQrScannerPage> createState() => _InvoiceQrScannerPageState();
+}
+
+class _InvoiceQrScannerPageState extends State<_InvoiceQrScannerPage> {
+  bool _handled = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0F172A),
+        foregroundColor: Colors.white,
+        title: const Text('Scan Invoice QR'),
+      ),
+      body: Stack(
+        children: [
+          MobileScanner(
+            onDetect: (capture) {
+              if (_handled) return;
+              for (final barcode in capture.barcodes) {
+                final raw = barcode.rawValue;
+                if (raw != null && raw.trim().isNotEmpty) {
+                  _handled = true;
+                  Navigator.pop(context, raw.trim());
+                  return;
+                }
+              }
+            },
+          ),
+          Center(
+            child: Container(
+              width: 240,
+              height: 240,
+              decoration: BoxDecoration(
+                border: Border.all(color: Colors.greenAccent, width: 3),
+                borderRadius: BorderRadius.circular(16),
+              ),
+            ),
+          ),
+          const Positioned(
+            bottom: 36,
+            left: 24,
+            right: 24,
+            child: Text(
+              'Point camera at the invoice QR code to verify',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                backgroundColor: Colors.black54,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

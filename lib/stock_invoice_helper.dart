@@ -820,7 +820,7 @@ class _StockOrderInvoiceBottomSheetState
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             const Text(
-                              'SUPPLIER (FACTORY)',
+                              'SUPPLIER',
                               style: TextStyle(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w700,
@@ -831,7 +831,9 @@ class _StockOrderInvoiceBottomSheetState
                             if (sellerName.isNotEmpty) ...[
                               const SizedBox(height: 4),
                               Text(
-                                sellerName,
+                                sellerName.toLowerCase().contains('factory')
+                                    ? sellerName
+                                    : '$sellerName (Factory)',
                                 style: const TextStyle(
                                   fontWeight: FontWeight.bold,
                                   fontSize: 14,
