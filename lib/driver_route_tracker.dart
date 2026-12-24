@@ -3,9 +3,9 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api_service.dart';
+import 'app_http.dart' as http;
 
 /// Streams live GPS route pings for logged-in users with the `driver` role
 /// strictly while they have an active punched-in shift. Stops immediately on
