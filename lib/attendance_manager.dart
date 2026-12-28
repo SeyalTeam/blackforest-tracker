@@ -582,19 +582,49 @@ class AttendanceManager {
 
             final updatedActivities = List<dynamic>.from(rawActivities)..add(newActivity);
             final patchUrl = '${ApiService.baseUrl}/attendance/$docId';
+            final Map<String, dynamic> patchBody = {
+              'activities': updatedActivities,
+            };
+            final geoBranchId = geo.branchId?.trim() ?? '';
+            final geoBranchName = geo.branchName?.trim() ?? '';
+            if (geoBranchId.isNotEmpty) {
+              patchBody['loginBranch'] = geoBranchId;
+            }
             final patchRes = await http.patch(
               Uri.parse(patchUrl),
               headers: {
                 'Authorization': 'Bearer $token',
                 'Content-Type': 'application/json',
               },
-              body: jsonEncode({'activities': updatedActivities}),
+              body: jsonEncode(patchBody),
             );
 
             if (patchRes.statusCode == 200) {
               debugPrint('AttendanceManager: Auto punch-in SUCCESS (patched)!');
               _lastActionTime = now;
               await _storage.delete(key: 'lastPunchOutType');
+              if (geoBranchId.isNotEmpty) {
+                final prevBranchId = (await _storage.read(key: 'userBranchId'))?.trim() ?? '';
+                await _storage.write(key: 'userBranchId', value: geoBranchId);
+                if (geoBranchName.isNotEmpty) {
+                  await _storage.write(key: 'userBranchName', value: geoBranchName);
+                  await _storage.write(key: 'branchName', value: geoBranchName);
+                }
+                try {
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.setString('branchId', geoBranchId);
+                  await prefs.setString('branch', geoBranchId);
+                  if (geoBranchName.isNotEmpty) {
+                    await prefs.setString('branchName', geoBranchName);
+                    await prefs.setString('lastGpsBranchName', geoBranchName);
+                  }
+                } catch (_) {}
+                if (prevBranchId.isNotEmpty && prevBranchId != geoBranchId) {
+                  await _storage.delete(key: 'userKitchenId');
+                  await _storage.delete(key: 'userKitchenName');
+                  await _storage.write(key: 'userKitchenCategoryIds', value: '');
+                }
+              }
               unawaited(setPunchedInState(true, punchInTime: now.toIso8601String()));
 
               await _showLocalNotification(

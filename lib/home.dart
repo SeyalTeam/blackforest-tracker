@@ -341,6 +341,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (AttendanceManager.isAttendanceMandatoryRole(_userRole) && !AttendanceManager.isPunchedIn) {
       _redirectToProfileGate();
     } else {
+      unawaited(_fetchUserRole());
       setState(() {});
     }
   }
@@ -470,6 +471,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     String syncedRole = role ?? '';
     String syncedIsKit = isKit ?? 'false';
     String syncedIsStk = isStk ?? 'false';
+    String syncedBranchId = bId ?? '';
     String syncedKitchenId = kId ?? '';
     String syncedKitchenName = kName ?? '';
     List<String> syncedKitchenCategoryIds =
@@ -524,21 +526,40 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           syncedName = profileName;
           await _storage.write(key: 'userName', value: profileName);
         }
-        final profileBranch = profile['branch'];
-        if (profileBranch is Map &&
-            (profileBranch['name']?.toString().trim().isNotEmpty ?? false)) {
-          syncedBranchName = profileBranch['name'].toString().trim();
+        final dynamic resolvedBranchObj =
+            profile['lastLoginBranch'] ??
+            profile['branch'] ??
+            ((profile['kitchenBranches'] is List &&
+                    (profile['kitchenBranches'] as List).isNotEmpty)
+                ? (profile['kitchenBranches'] as List).first
+                : null) ??
+            (profile['employee'] is Map ? profile['employee']['branch'] : null);
+        final String resolvedBranchId = (resolvedBranchObj is Map
+                ? (resolvedBranchObj['id'] ?? resolvedBranchObj['_id'])
+                : resolvedBranchObj)
+            ?.toString()
+            .trim() ?? '';
+        final String resolvedBranchName =
+            (resolvedBranchObj is Map ? resolvedBranchObj['name'] : null)
+                ?.toString()
+                .trim() ?? '';
+        if (resolvedBranchId.isNotEmpty) {
+          syncedBranchId = resolvedBranchId;
+          await _storage.write(key: 'userBranchId', value: resolvedBranchId);
+          try {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString('branchId', resolvedBranchId);
+            await prefs.setString('branch', resolvedBranchId);
+          } catch (_) {}
+        }
+        if (resolvedBranchName.isNotEmpty) {
+          syncedBranchName = resolvedBranchName;
           await _storage.write(key: 'branchName', value: syncedBranchName);
-        } else if (profile['employee'] is Map &&
-            profile['employee']['branch'] is Map &&
-            (profile['employee']['branch']['name']
-                    ?.toString()
-                    .trim()
-                    .isNotEmpty ??
-                false)) {
-          syncedBranchName =
-              profile['employee']['branch']['name'].toString().trim();
-          await _storage.write(key: 'branchName', value: syncedBranchName);
+          await _storage.write(key: 'userBranchName', value: syncedBranchName);
+          try {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString('branchName', syncedBranchName);
+          } catch (_) {}
         }
         final profileIsKitchen = profile['isKitchen'] is bool
             ? profile['isKitchen'] as bool
@@ -607,18 +628,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (profileIsKitchen || profileRole == 'chef') {
           final kitchenObj = profile['kitchen'];
           String kitchenId = '';
+          String kitchenName = '';
           List<String> categories = [];
           if (kitchenObj is List && kitchenObj.isNotEmpty) {
             final firstK = kitchenObj.first;
             if (firstK is Map) {
               kitchenId = (firstK['id'] ?? firstK['_id'])?.toString() ?? '';
+              kitchenName = firstK['name']?.toString().trim() ?? '';
             } else if (firstK is String) {
               kitchenId = firstK;
             }
           } else if (kitchenObj is Map) {
             kitchenId = (kitchenObj['id'] ?? kitchenObj['_id'])?.toString() ?? '';
+            kitchenName = kitchenObj['name']?.toString().trim() ?? '';
           } else if (kitchenObj is String) {
             kitchenId = kitchenObj;
+          }
+
+          if (kitchenId.isNotEmpty && kitchenName.isEmpty) {
+            try {
+              final kDetails = await ApiService.instance.fetchKitchenDetails(kitchenId);
+              kitchenName = kDetails['name']?.toString().trim() ?? '';
+            } catch (_) {}
           }
 
           final userCats = profile['categories'] as List?;
@@ -632,9 +663,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           }
 
           syncedKitchenId = kitchenId;
+          syncedKitchenName = kitchenName;
           syncedKitchenCategoryIds = categories;
 
           await _storage.write(key: 'userKitchenId', value: kitchenId);
+          if (kitchenName.isNotEmpty) {
+            await _storage.write(key: 'userKitchenName', value: kitchenName);
+          } else {
+            await _storage.delete(key: 'userKitchenName');
+          }
           await _storage.write(key: 'userKitchenCategoryIds', value: categories.join(','));
         }
 
@@ -701,7 +738,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _userAdditionalRoles = syncedAdditionalRoles;
         if (syncedName.isNotEmpty) _userName = syncedName;
         if (syncedBranchName.isNotEmpty) _userBranchName = syncedBranchName;
-        _userBranchId = bId ?? '';
+        _userBranchId = syncedBranchId;
         _userKitchenId = syncedKitchenId;
         _userKitchenName = syncedKitchenName;
         _userId = uId;
@@ -5488,6 +5525,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
       if (targetKitchens.isEmpty && _userBranchId.isNotEmpty) {
         targetKitchens = kitchens.where((k) {
+          final bList = k['branches'] as List?;
+          if (bList != null) {
+            return bList.any((b) {
+              final id = (b is Map ? (b['id'] ?? b['_id']) : b)?.toString();
+              return id == _userBranchId;
+            });
+          }
           final bId = (k['branch'] is Map ? (k['branch']['id'] ?? k['branch']['_id']) : k['branch'])?.toString();
           return bId == _userBranchId;
         }).toList();
@@ -7035,6 +7079,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
                   if (targetKitchens.isEmpty && _userBranchId.isNotEmpty) {
                     targetKitchens = kitchens.where((k) {
+                      final bList = k['branches'] as List?;
+                      if (bList != null) {
+                        return bList.any((b) {
+                          final id = (b is Map ? (b['id'] ?? b['_id']) : b)?.toString();
+                          return id == _userBranchId;
+                        });
+                      }
                       final bId =
                           (k['branch'] is Map
                                   ? (k['branch']['id'] ?? k['branch']['_id'])

@@ -56,6 +56,7 @@ class _ProfilePageState extends State<ProfilePage> {
   String? _employeeId;
   String? _employeePhotoUrl;
   String? _branchName;
+  String? _gpsBranchName;
   String? _employeePhone;
   bool _isLoggingOut = false;
   bool _isProcessingPunch = false;
@@ -89,6 +90,7 @@ class _ProfilePageState extends State<ProfilePage> {
   String? _dayType; // 'full_day' | 'half_day' | null
   String? _loginBranchName;
   bool _isFetchingInitialAttendance = true;
+  int _attendanceFetchSeq = 0;
   bool _loadingTasks = false;
   List<Map<String, dynamic>> _dailyTasks = [];
   final Set<String> _togglingTaskIds = {};
@@ -149,13 +151,15 @@ class _ProfilePageState extends State<ProfilePage> {
       final cachedIsStock = await _storage.read(key: 'userIsStock');
       final cachedIsKitchen = await _storage.read(key: 'userIsKitchen');
       final cachedBranchName = await _storage.read(key: 'userBranchName');
+      final prefs = await SharedPreferences.getInstance();
+      final cachedGpsBranchName = prefs.getString('lastGpsBranchName');
       final cachedEmpId = await _storage.read(key: 'employeeId');
       final cachedCompaniesStr = await _storage.read(key: 'managerCompanyNames');
       final cachedHasPhotoStr = await _storage.read(key: 'activeSessionHasPhoto');
       final cachedPunchIn = await _storage.read(key: 'activePunchIn');
       final cachedPastSecsStr = await _storage.read(key: 'pastWorkSeconds');
+      final cachedWorkDateStr = await _storage.read(key: 'activeWorkDate');
       final cachedBreakSecsStr = await _storage.read(key: 'totalBreakSeconds');
-      final prefs = await SharedPreferences.getInstance();
       final cachedShiftSecsStr = await _storage.read(key: 'shiftDurationSeconds');
       final cachedShiftSecs = int.tryParse(cachedShiftSecsStr ?? '') ??
           prefs.getInt('shift_duration_seconds');
@@ -164,20 +168,25 @@ class _ProfilePageState extends State<ProfilePage> {
       Duration initialBreakDuration = Duration.zero;
       bool hasCachedActive = false;
 
-      if (cachedBreakSecsStr != null && cachedBreakSecsStr.isNotEmpty) {
+      final todayDateStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      final isCacheFromToday = cachedWorkDateStr == todayDateStr;
+
+      if (cachedBreakSecsStr != null &&
+          cachedBreakSecsStr.isNotEmpty &&
+          isCacheFromToday) {
         final breakSecs = int.tryParse(cachedBreakSecsStr) ?? 0;
         if (breakSecs > 0) {
           initialBreakDuration = Duration(seconds: breakSecs);
         }
       }
 
-      if (cachedPunchIn != null && cachedPunchIn.isNotEmpty) {
-        final activeStart = DateTime.tryParse(cachedPunchIn);
+      if (cachedPunchIn != null &&
+          cachedPunchIn.isNotEmpty &&
+          isCacheFromToday) {
+        final activeStart = DateTime.tryParse(cachedPunchIn)?.toLocal();
         final now = DateTime.now();
-        if (activeStart != null &&
-            activeStart.year == now.year &&
-            activeStart.month == now.month &&
-            activeStart.day == now.day) {
+        final localMidnight = DateTime(now.year, now.month, now.day);
+        if (activeStart != null && !activeStart.isBefore(localMidnight)) {
           hasCachedActive = true;
           final pastSecs = int.tryParse(cachedPastSecsStr ?? '0') ?? 0;
           final pastWork = Duration(seconds: pastSecs);
@@ -216,7 +225,10 @@ class _ProfilePageState extends State<ProfilePage> {
           if (cachedIsKitchen != null) {
             _userIsKitchen = cachedIsKitchen == 'true';
           }
-          if (cachedBranchName != null && cachedBranchName.isNotEmpty) {
+          if (cachedGpsBranchName != null && cachedGpsBranchName.isNotEmpty) {
+            _gpsBranchName = cachedGpsBranchName;
+            _branchName = cachedGpsBranchName;
+          } else if (cachedBranchName != null && cachedBranchName.isNotEmpty) {
             _branchName = cachedBranchName;
           }
           if (cachedEmpId != null && cachedEmpId.isNotEmpty) {
@@ -396,13 +408,27 @@ class _ProfilePageState extends State<ProfilePage> {
 
         // 6. Fallback: check kitchens matching user's branch
         if (kName == null || kName.isEmpty) {
-          final bId = (branch is Map ? (branch['id'] ?? branch['_id']) : branch)?.toString();
+          final dynamic resolvedBranchObj =
+              user['lastLoginBranch'] ??
+              branch ??
+              ((user['kitchenBranches'] is List &&
+                      (user['kitchenBranches'] as List).isNotEmpty)
+                  ? (user['kitchenBranches'] as List).first
+                  : null);
+          final bId = (resolvedBranchObj is Map
+                  ? (resolvedBranchObj['id'] ?? resolvedBranchObj['_id'])
+                  : resolvedBranchObj)
+              ?.toString();
           if (bId != null && bId.isNotEmpty) {
             try {
               final allKitchens = await ApiService.instance.fetchKitchens();
               for (final k in allKitchens) {
+                final bList = k['branches'] as List?;
+                final matchesBranches = bList != null &&
+                    bList.any((b) =>
+                        (b is Map ? (b['id'] ?? b['_id']) : b)?.toString() == bId);
                 final targetBId = (k['branch'] is Map ? (k['branch']['id'] ?? k['branch']['_id']) : k['branch'])?.toString();
-                if (targetBId == bId) {
+                if (matchesBranches || targetBId == bId) {
                   kName = k['name']?.toString();
                   if (kName != null && kName.isNotEmpty) break;
                 }
@@ -413,8 +439,15 @@ class _ProfilePageState extends State<ProfilePage> {
 
         if (kName != null && kName.isNotEmpty) {
           await _storage.write(key: 'userKitchenName', value: kName);
+        } else {
+          await _storage.delete(key: 'userKitchenName');
         }
-        if (bName != null && bName.isNotEmpty) {
+        final resolvedBranchName =
+            _gpsBranchName ?? _loginBranchName ?? bName;
+        if (_gpsBranchName == null &&
+            _loginBranchName == null &&
+            bName != null &&
+            bName.isNotEmpty) {
           await _storage.write(key: 'userBranchName', value: bName);
         }
         if (code != null && code.isNotEmpty) {
@@ -518,7 +551,9 @@ class _ProfilePageState extends State<ProfilePage> {
             if (role != null) _employeeRole = role;
             if (code != null) _employeeId = code;
             if (phone != null) _employeePhone = phone;
-            if (bName != null) _branchName = bName;
+            if (resolvedBranchName != null && resolvedBranchName.isNotEmpty) {
+              _branchName = resolvedBranchName;
+            }
             if (kName != null && kName.isNotEmpty) _kitchenName = kName;
             if (resolvedUrl != null) _employeePhotoUrl = resolvedUrl;
             if (companyNames.isNotEmpty) _managerCompanyNames = companyNames;
@@ -590,28 +625,29 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   String _getRoleAndBranchSubtitle() {
+    final activeBranch =
+        (_gpsBranchName ?? _loginBranchName ?? _branchName ?? '').trim();
     if (_employeeRole == 'manager' && _managerCompanyNames.isNotEmpty) {
-      final branch = _loginBranchName ?? _branchName ?? '';
-      return branch.isNotEmpty
-          ? '${_managerCompanyNames.join(' • ')} • $branch'
+      return activeBranch.isNotEmpty
+          ? '${_managerCompanyNames.join(' • ')} • $activeBranch'
           : _managerCompanyNames.join(' • ');
     }
     final roleStr = _employeeRole != null && _employeeRole!.isNotEmpty
         ? _employeeRole![0].toUpperCase() + _employeeRole!.substring(1)
         : 'Staff';
-    final branch = _loginBranchName ?? _branchName ?? '';
     final roleLower = _employeeRole?.toLowerCase() ?? '';
     if ((roleLower == 'chef' || roleLower == 'kitchen') && _kitchenName != null && _kitchenName!.isNotEmpty) {
-      final base = branch.isNotEmpty ? '$roleStr • $branch • $_kitchenName' : '$roleStr • $_kitchenName';
+      final base = activeBranch.isNotEmpty ? '$roleStr • $activeBranch • $_kitchenName' : '$roleStr • $_kitchenName';
       return _chefCategoryNames.isNotEmpty ? '$base (${_chefCategoryNames.join(', ')})' : base;
     }
-    if (branch.isNotEmpty) {
-      return '$roleStr • $branch';
+    if (activeBranch.isNotEmpty) {
+      return '$roleStr • $activeBranch';
     }
     return roleStr;
   }
 
   Future<void> _fetchAttendance() async {
+    final fetchSeq = ++_attendanceFetchSeq;
     final token = await _storage.read(key: 'token');
     final userId = await _storage.read(key: 'userId');
 
@@ -632,25 +668,27 @@ class _ProfilePageState extends State<ProfilePage> {
         headers: token.isNotEmpty ? {'Authorization': 'Bearer $token'} : {},
       );
 
-      if (response.statusCode != 200) return;
+      if (response.statusCode != 200 || fetchSeq != _attendanceFetchSeq) return;
 
       final data = jsonDecode(response.body);
       final docs =
           (data is Map<String, dynamic> ? data['docs'] : null) as List?;
-      if (docs == null) return;
+      if (docs == null || fetchSeq != _attendanceFetchSeq) return;
 
       final allActivities = <Map<String, dynamic>>[];
       var totalWork = Duration.zero;
       var totalBreak = Duration.zero;
       var activeSessionFound = false;
       var activePhotoFound = true;
+      DateTime? activeSessionPunchIn;
       String? latestPunchOutType;
       DateTime? latestPunchOutTime;
+
+      final queryDateStr = DateFormat('yyyy-MM-dd').format(localMidnight);
 
       if (docs.isNotEmpty && docs.first is Map<String, dynamic>) {
         final firstDoc = docs.first as Map<String, dynamic>;
         final docDateStr = firstDoc['dateString']?.toString() ?? '';
-        final queryDateStr = localMidnight.toIso8601String().split('T')[0];
 
         if (docDateStr == queryDateStr ||
             (firstDoc['date']?.toString().startsWith(queryDateStr) == true)) {
@@ -687,19 +725,23 @@ class _ProfilePageState extends State<ProfilePage> {
           
           final loginBranchData = firstDoc['loginBranch'];
           if (loginBranchData is Map<String, dynamic>) {
-            _loginBranchName = loginBranchData['name']?.toString();
+            final docBranchName = loginBranchData['name']?.toString();
             final newBranchId = loginBranchData['id']?.toString() ?? loginBranchData['_id']?.toString();
-            if (newBranchId != null && _loginBranchName != null) {
+            final preferredBranch = _gpsBranchName ?? docBranchName;
+            _loginBranchName = preferredBranch;
+            if (_gpsBranchName == null && newBranchId != null && docBranchName != null) {
               final prefs = await SharedPreferences.getInstance();
               await prefs.setString('branchId', newBranchId);
-              await prefs.setString('userBranchName', _loginBranchName!);
-              await _storage.write(key: 'userBranchName', value: _loginBranchName!);
-              if (mounted) {
-                setState(() {
-                  _branchName = _loginBranchName;
-                });
-              }
+              await prefs.setString('userBranchName', docBranchName);
+              await _storage.write(key: 'userBranchName', value: docBranchName);
             }
+            if (mounted && preferredBranch != null && preferredBranch.isNotEmpty) {
+              setState(() {
+                _branchName = preferredBranch;
+              });
+            }
+          } else if (_gpsBranchName != null && _gpsBranchName!.isNotEmpty) {
+            _loginBranchName = _gpsBranchName;
           } else {
             _loginBranchName = null;
           }
@@ -707,7 +749,7 @@ class _ProfilePageState extends State<ProfilePage> {
           _attendanceDocId = null;
           _rawActivities = [];
           _dayType = null;
-          _loginBranchName = null;
+          _loginBranchName = _gpsBranchName;
           _workStatus = 'not_started';
           _workStartTime = null;
           _workCompletedTime = null;
@@ -715,13 +757,15 @@ class _ProfilePageState extends State<ProfilePage> {
       } else {
         _attendanceDocId = null;
         _rawActivities = [];
-        _loginBranchName = null;
+        _loginBranchName = _gpsBranchName;
       }
 
       for (final dynamic doc in docs) {
-        final activities =
-            (doc is Map<String, dynamic> ? doc['activities'] : null) as List?;
-        if (activities == null) continue;
+        final docMap = doc is Map<String, dynamic> ? doc : null;
+        final docDateStr = docMap?['dateString']?.toString() ?? '';
+        final docDateIso = docMap?['date']?.toString() ?? '';
+        final isTodayDoc = docDateStr == queryDateStr || docDateIso.startsWith(queryDateStr);
+        final activities = (docMap?['activities'] as List?) ?? const [];
 
         for (final dynamic rawActivity in activities) {
           if (rawActivity is! Map<String, dynamic>) continue;
@@ -819,9 +863,7 @@ class _ProfilePageState extends State<ProfilePage> {
             }
 
             // ── Only count today's sessions toward the work timer & auto-reentry state ──
-            final isToday =
-                punchIn.isAfter(localMidnight) ||
-                (punchOut != null && punchOut.isAfter(localMidnight));
+            final isToday = isTodayDoc && !punchIn.isBefore(localMidnight);
 
             if (isToday && punchOut != null) {
               if (latestPunchOutTime == null ||
@@ -844,7 +886,7 @@ class _ProfilePageState extends State<ProfilePage> {
             }
 
             // Add break card before this session if breakDurationSeconds is stored
-            if (breakDurationSeconds > 0 && punchIn.isAfter(localMidnight)) {
+            if (isToday && breakDurationSeconds > 0) {
               final breakDur = Duration(seconds: breakDurationSeconds);
               totalBreak += breakDur;
               allActivities.add({
@@ -873,30 +915,16 @@ class _ProfilePageState extends State<ProfilePage> {
               });
             }
 
-            if (status == 'active') {
-              // Normal active session for today — start the live ticker
+            if (isToday && status == 'active') {
               activeSessionFound = true;
               final capturedImg = rawActivity['capturedImage'];
               activePhotoFound =
                   capturedImg != null &&
                   capturedImg.toString().trim().isNotEmpty;
-              final activeStart = punchIn;
-              final pastWork =
-                  totalWork - DateTime.now().difference(activeStart);
-              _timer?.cancel();
-              _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-                if (!mounted) return;
-                setState(() {
-                  _workDuration =
-                      pastWork + DateTime.now().difference(activeStart);
-                });
-              });
-              // Cache active session start & past work for instant initial render
-              _storage.write(key: 'activePunchIn', value: activeStart.toIso8601String());
-              _storage.write(key: 'pastWorkSeconds', value: pastWork.inSeconds.toString());
-              _storage.write(key: 'activeSessionHasPhoto', value: activePhotoFound.toString());
+              activeSessionPunchIn = punchIn;
             }
           } else if (type == 'break') {
+            if (!isTodayDoc || punchIn.isBefore(localMidnight)) continue;
             final duration = punchOut != null
                 ? Duration(
                     seconds: durationSeconds > 0
@@ -907,25 +935,43 @@ class _ProfilePageState extends State<ProfilePage> {
 
             totalBreak += duration;
 
-            if (punchIn.isAfter(localMidnight)) {
-              allActivities.add({
-                'type': 'break',
-                'title': duration.inMinutes > 0
-                    ? '${duration.inMinutes} Min Break'
-                    : '${duration.inSeconds} Sec Break',
-                'color': const Color(0xFFFFE0B2),
-                'textColor': Colors.orange[900],
-                'startTime': punchIn,
-              });
-            }
+            allActivities.add({
+              'type': 'break',
+              'title': duration.inMinutes > 0
+                  ? '${duration.inMinutes} Min Break'
+                  : '${duration.inSeconds} Sec Break',
+              'color': const Color(0xFFFFE0B2),
+              'textColor': Colors.orange[900],
+              'startTime': punchIn,
+            });
           }
         }
       }
 
-      if (!activeSessionFound) {
+      if (fetchSeq != _attendanceFetchSeq) return;
+
+      if (activeSessionFound && activeSessionPunchIn != null) {
+        final activeStart = activeSessionPunchIn;
+        final elapsedActive = DateTime.now().difference(activeStart);
+        final pastWork = totalWork > elapsedActive
+            ? totalWork - elapsedActive
+            : Duration.zero;
         _timer?.cancel();
-        _storage.delete(key: 'activePunchIn');
-        _storage.delete(key: 'pastWorkSeconds');
+        _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+          if (!mounted) return;
+          setState(() {
+            _workDuration = pastWork + DateTime.now().difference(activeStart);
+          });
+        });
+        await _storage.write(key: 'activePunchIn', value: activeStart.toIso8601String());
+        await _storage.write(key: 'pastWorkSeconds', value: pastWork.inSeconds.toString());
+        await _storage.write(key: 'activeWorkDate', value: queryDateStr);
+        await _storage.write(key: 'activeSessionHasPhoto', value: activePhotoFound.toString());
+      } else {
+        _timer?.cancel();
+        await _storage.delete(key: 'activePunchIn');
+        await _storage.delete(key: 'pastWorkSeconds');
+        await _storage.write(key: 'activeWorkDate', value: queryDateStr);
       }
 
       if (!mounted) return;
@@ -1326,6 +1372,27 @@ class _ProfilePageState extends State<ProfilePage> {
   Future<void> _checkGeofence() async {
     if (!mounted || _isProcessingPunch) return;
     await AttendanceManager.instance.checkNow();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final geo = await GeofenceUtil.checkLocationAndGeofence();
+      if (geo.isInside && geo.branchName != null && geo.branchName!.isNotEmpty) {
+        await prefs.setString('lastGpsBranchName', geo.branchName!);
+        await prefs.setString('branchName', geo.branchName!);
+        await _storage.write(key: 'userBranchName', value: geo.branchName!);
+        if (geo.branchId != null && geo.branchId!.isNotEmpty) {
+          await prefs.setString('branchId', geo.branchId!);
+          await _storage.write(key: 'userBranchId', value: geo.branchId!);
+        }
+        if (mounted &&
+            (_gpsBranchName != geo.branchName || _branchName != geo.branchName)) {
+          setState(() {
+            _gpsBranchName = geo.branchName;
+            _branchName = geo.branchName;
+            _loginBranchName = geo.branchName;
+          });
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _autoPunchInWithoutSelfie() async {
