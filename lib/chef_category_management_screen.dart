@@ -85,11 +85,12 @@ class _ChefCategoryManagementScreenState
   }
 
   Future<void> _loadKitchenModeData() async {
-    // 1. Resolve Branch ID, Kitchen ID & Name
-    String bId = (await _storage.read(key: 'userBranchId'))?.trim() ?? '';
+    // 1. Resolve active attendance branch first, then live user profile, then storage fallback
+    String bId = '';
     String kId = widget.kitchenId?.trim() ?? '';
     String kName = widget.kitchenName?.trim() ?? '';
 
+    final storedBranchId = (await _storage.read(key: 'userBranchId'))?.trim() ?? '';
     if (kId.isEmpty) {
       kId = (await _storage.read(key: 'userKitchenId'))?.trim() ?? '';
     }
@@ -97,47 +98,69 @@ class _ChefCategoryManagementScreenState
       kName = (await _storage.read(key: 'userKitchenName'))?.trim() ?? '';
     }
 
-    if (bId.isEmpty || kId.isEmpty || _userId.isEmpty) {
-      try {
-        final profile = await ApiService.instance.fetchUserProfile();
-        if (_userId.isEmpty) {
-          _userId = (profile['id'] ?? profile['_id'])?.toString() ?? '';
-          if (_userId.isNotEmpty) {
-            await _storage.write(key: 'userId', value: _userId);
-          }
-        }
-        if (bId.isEmpty) {
-          final bObj = profile['lastLoginBranch'] ?? profile['branch'];
-          bId = (bObj is Map ? (bObj['id'] ?? bObj['_id']) : bObj)?.toString().trim() ?? '';
-          if (bId.isEmpty && profile['kitchenBranches'] is List && (profile['kitchenBranches'] as List).isNotEmpty) {
-            final firstKb = (profile['kitchenBranches'] as List).first;
-            bId = (firstKb is Map ? (firstKb['id'] ?? firstKb['_id']) : firstKb)?.toString().trim() ?? '';
-          }
-        }
-        if (kId.isEmpty) {
-          final kitchenObj = profile['kitchen'];
-          if (kitchenObj is List && kitchenObj.isNotEmpty) {
-            final firstK = kitchenObj.first;
-            if (firstK is Map) {
-              kId = (firstK['id'] ?? firstK['_id'])?.toString() ?? '';
-              if (kName.isEmpty && firstK['name'] != null) {
-                kName = firstK['name'].toString();
-              }
-            } else if (firstK is String) {
-              kId = firstK;
-            }
-          } else if (kitchenObj is Map) {
-            kId = (kitchenObj['id'] ?? kitchenObj['_id'])?.toString() ?? '';
-            if (kName.isEmpty && kitchenObj['name'] != null) {
-              kName = kitchenObj['name'].toString();
-            }
-          } else if (kitchenObj is String) {
-            kId = kitchenObj;
-          }
-        }
-      } catch (e) {
-        debugPrint('Failed to resolve profile in kitchen mode: $e');
+    try {
+      final attDoc = await ApiService.instance.fetchTodayAttendanceDoc(
+        userId: _userId.isNotEmpty ? _userId : null,
+      );
+      final attBranchId = _extractId(attDoc?['loginBranch']);
+      if (attBranchId.isNotEmpty) {
+        bId = attBranchId;
       }
+    } catch (e) {
+      debugPrint('Failed to resolve attendance branch in kitchen mode: $e');
+    }
+
+    try {
+      final profile = await ApiService.instance.fetchUserProfile();
+      if (_userId.isEmpty) {
+        _userId = (profile['id'] ?? profile['_id'])?.toString() ?? '';
+        if (_userId.isNotEmpty) {
+          await _storage.write(key: 'userId', value: _userId);
+        }
+      }
+      if (bId.isEmpty) {
+        final bObj = profile['lastLoginBranch'] ?? profile['branch'];
+        bId = (bObj is Map ? (bObj['id'] ?? bObj['_id']) : bObj)?.toString().trim() ?? '';
+        if (bId.isEmpty && profile['kitchenBranches'] is List && (profile['kitchenBranches'] as List).isNotEmpty) {
+          final firstKb = (profile['kitchenBranches'] as List).first;
+          bId = (firstKb is Map ? (firstKb['id'] ?? firstKb['_id']) : firstKb)?.toString().trim() ?? '';
+        }
+      }
+      if (bId.isNotEmpty && storedBranchId.isNotEmpty && bId != storedBranchId) {
+        // Branch changed (e.g. moved from Vseyal to KMC): discard stale cached kitchen
+        kId = '';
+        kName = '';
+        await _storage.write(key: 'userBranchId', value: bId);
+        await _storage.delete(key: 'userKitchenId');
+        await _storage.delete(key: 'userKitchenName');
+      }
+      if (kId.isEmpty) {
+        final kitchenObj = profile['kitchen'];
+        if (kitchenObj is List && kitchenObj.isNotEmpty) {
+          final firstK = kitchenObj.first;
+          if (firstK is Map) {
+            kId = (firstK['id'] ?? firstK['_id'])?.toString() ?? '';
+            if (kName.isEmpty && firstK['name'] != null) {
+              kName = firstK['name'].toString();
+            }
+          } else if (firstK is String) {
+            kId = firstK;
+          }
+        } else if (kitchenObj is Map) {
+          kId = (kitchenObj['id'] ?? kitchenObj['_id'])?.toString() ?? '';
+          if (kName.isEmpty && kitchenObj['name'] != null) {
+            kName = kitchenObj['name'].toString();
+          }
+        } else if (kitchenObj is String) {
+          kId = kitchenObj;
+        }
+      }
+    } catch (e) {
+      debugPrint('Failed to resolve profile in kitchen mode: $e');
+    }
+
+    if (bId.isEmpty) {
+      bId = storedBranchId;
     }
 
     _activeBranchId = bId;

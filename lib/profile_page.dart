@@ -301,7 +301,12 @@ class _ProfilePageState extends State<ProfilePage> {
       if (profile.isNotEmpty) {
         final user = profile['user'] ?? profile;
         final employee = user['employee'] ?? {};
-        final branch = user['branch'] ?? {};
+        final branch = user['lastLoginBranch'] ??
+            user['branch'] ??
+            ((user['kitchenBranches'] is List && (user['kitchenBranches'] as List).isNotEmpty)
+                ? (user['kitchenBranches'] as List).first
+                : null) ??
+            {};
 
         final name = user['name']?.toString() ?? employee['name']?.toString();
         final role = user['role']?.toString();
@@ -383,42 +388,70 @@ class _ProfilePageState extends State<ProfilePage> {
           }
         }
 
-        // 4. Fetch kitchen details if we have kId but not kName
-        if ((kName == null || kName.isEmpty) && kId != null && kId.isNotEmpty) {
+        final String activeBranchId =
+            (branch is Map ? (branch['id'] ?? branch['_id']) : branch)
+                ?.toString()
+                .trim() ??
+            (await _storage.read(key: 'userBranchId'))?.trim() ??
+            '';
+
+        bool kitchenMatchesActiveBranch(dynamic kitchenObj) {
+          if (activeBranchId.isEmpty || kitchenObj is! Map) return true;
+          final bList = kitchenObj['branches'] as List?;
+          if (bList != null && bList.isNotEmpty) {
+            return bList.any((b) =>
+                (b is Map ? (b['id'] ?? b['_id']) : b)?.toString().trim() ==
+                activeBranchId);
+          }
+          final singleB = kitchenObj['branch'];
+          if (singleB != null) {
+            final singleId =
+                (singleB is Map ? (singleB['id'] ?? singleB['_id']) : singleB)
+                    ?.toString()
+                    .trim();
+            if (singleId != null && singleId.isNotEmpty) {
+              return singleId == activeBranchId;
+            }
+          }
+          return true;
+        }
+
+        // 4. Fetch kitchen details if we have kId, and verify it belongs to activeBranchId
+        if (kId != null && kId.isNotEmpty) {
           try {
             final kDetails = await ApiService.instance.fetchKitchenDetails(kId);
-            kName = kDetails['name']?.toString();
+            if (!kitchenMatchesActiveBranch(kDetails)) {
+              kId = null;
+              kName = null;
+            } else if (kName == null || kName.isEmpty) {
+              kName = kDetails['name']?.toString();
+            }
           } catch (e) {
             debugPrint('DEBUG: Error fetching kitchen details in profile: $e');
           }
         }
 
-        // 5. Fallback: check storage for userKitchenId
+        // 5. Fallback: check storage for userKitchenId (only if it belongs to activeBranchId)
         if (kName == null || kName.isEmpty) {
           final storedKId = await _storage.read(key: 'userKitchenId');
           if (storedKId != null && storedKId.isNotEmpty) {
             try {
               final kDetails = await ApiService.instance.fetchKitchenDetails(storedKId);
-              kName = kDetails['name']?.toString();
+              if (kitchenMatchesActiveBranch(kDetails)) {
+                kId = storedKId;
+                kName = kDetails['name']?.toString();
+              }
             } catch (e) {
               debugPrint('DEBUG: Error fetching stored kitchen details in profile: $e');
             }
           }
         }
 
-        // 6. Fallback: check kitchens matching user's branch
+        // 6. Fallback: check kitchens matching user's active branch
         if (kName == null || kName.isEmpty) {
-          final dynamic resolvedBranchObj =
-              user['lastLoginBranch'] ??
-              branch ??
-              ((user['kitchenBranches'] is List &&
-                      (user['kitchenBranches'] as List).isNotEmpty)
-                  ? (user['kitchenBranches'] as List).first
-                  : null);
-          final bId = (resolvedBranchObj is Map
-                  ? (resolvedBranchObj['id'] ?? resolvedBranchObj['_id'])
-                  : resolvedBranchObj)
-              ?.toString();
+          final bId = activeBranchId.isNotEmpty
+              ? activeBranchId
+              : (branch is Map ? (branch['id'] ?? branch['_id']) : branch)?.toString();
           if (bId != null && bId.isNotEmpty) {
             try {
               final allKitchens = await ApiService.instance.fetchKitchens();
@@ -429,6 +462,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         (b is Map ? (b['id'] ?? b['_id']) : b)?.toString() == bId);
                 final targetBId = (k['branch'] is Map ? (k['branch']['id'] ?? k['branch']['_id']) : k['branch'])?.toString();
                 if (matchesBranches || targetBId == bId) {
+                  kId = (k['id'] ?? k['_id'])?.toString();
                   kName = k['name']?.toString();
                   if (kName != null && kName.isNotEmpty) break;
                 }
@@ -437,18 +471,25 @@ class _ProfilePageState extends State<ProfilePage> {
           }
         }
 
+        if (kId != null && kId.isNotEmpty) {
+          await _storage.write(key: 'userKitchenId', value: kId);
+        }
         if (kName != null && kName.isNotEmpty) {
           await _storage.write(key: 'userKitchenName', value: kName);
         } else {
           await _storage.delete(key: 'userKitchenName');
         }
         final resolvedBranchName =
-            _gpsBranchName ?? _loginBranchName ?? bName;
-        if (_gpsBranchName == null &&
-            _loginBranchName == null &&
-            bName != null &&
-            bName.isNotEmpty) {
+            _loginBranchName ??
+            ((bName != null && bName.isNotEmpty) ? bName : _gpsBranchName);
+        if (bName != null && bName.isNotEmpty) {
+          final bIdFromProfile =
+              (branch is Map ? (branch['id'] ?? branch['_id']) : branch)?.toString().trim() ?? '';
+          if (bIdFromProfile.isNotEmpty) {
+            await _storage.write(key: 'userBranchId', value: bIdFromProfile);
+          }
           await _storage.write(key: 'userBranchName', value: bName);
+          await _storage.write(key: 'branchName', value: bName);
         }
         if (code != null && code.isNotEmpty) {
           await _storage.write(key: 'employeeId', value: code);
@@ -725,15 +766,40 @@ class _ProfilePageState extends State<ProfilePage> {
           
           final loginBranchData = firstDoc['loginBranch'];
           if (loginBranchData is Map<String, dynamic>) {
-            final docBranchName = loginBranchData['name']?.toString();
-            final newBranchId = loginBranchData['id']?.toString() ?? loginBranchData['_id']?.toString();
-            final preferredBranch = _gpsBranchName ?? docBranchName;
+            final docBranchName = loginBranchData['name']?.toString().trim();
+            final newBranchId = (loginBranchData['id'] ?? loginBranchData['_id'])?.toString().trim();
+            final preferredBranch =
+                (docBranchName != null && docBranchName.isNotEmpty)
+                    ? docBranchName
+                    : _gpsBranchName;
             _loginBranchName = preferredBranch;
-            if (_gpsBranchName == null && newBranchId != null && docBranchName != null) {
+            if (preferredBranch != null && preferredBranch.isNotEmpty) {
+              _gpsBranchName = preferredBranch;
+            }
+            if (newBranchId != null && newBranchId.isNotEmpty) {
+              final prevBranchId = (await _storage.read(key: 'userBranchId'))?.trim() ?? '';
               final prefs = await SharedPreferences.getInstance();
               await prefs.setString('branchId', newBranchId);
-              await prefs.setString('userBranchName', docBranchName);
-              await _storage.write(key: 'userBranchName', value: docBranchName);
+              await prefs.setString('branch', newBranchId);
+              await _storage.write(key: 'userBranchId', value: newBranchId);
+              if (docBranchName != null && docBranchName.isNotEmpty) {
+                await prefs.setString('userBranchName', docBranchName);
+                await prefs.setString('branchName', docBranchName);
+                await prefs.setString('lastGpsBranchName', docBranchName);
+                await _storage.write(key: 'userBranchName', value: docBranchName);
+                await _storage.write(key: 'branchName', value: docBranchName);
+              }
+              if (prevBranchId.isNotEmpty && prevBranchId != newBranchId) {
+                await _storage.delete(key: 'userKitchenId');
+                await _storage.delete(key: 'userKitchenName');
+                await _storage.write(key: 'userKitchenCategoryIds', value: '');
+                if (mounted) {
+                  setState(() {
+                    _kitchenName = null;
+                    _chefCategoryNames = [];
+                  });
+                }
+              }
             }
             if (mounted && preferredBranch != null && preferredBranch.isNotEmpty) {
               setState(() {
@@ -1275,7 +1341,10 @@ class _ProfilePageState extends State<ProfilePage> {
                   'Content-Type': 'application/json',
                 }
               : {},
-          body: jsonEncode({'activities': updatedActivities}),
+          body: jsonEncode({
+            'activities': updatedActivities,
+            if (branchId != null && branchId.isNotEmpty) 'loginBranch': branchId,
+          }),
         );
         if (response.statusCode == 200) {
           await _handlePunchInSuccess(now, mediaId);

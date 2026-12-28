@@ -384,6 +384,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } else if (state == AppLifecycleState.resumed) {
       debugPrint('DEBUG: App resumed -> Timers restarted');
       AttendanceManager.instance.checkNow();
+      unawaited(_fetchUserRole());
       _startSyncTimer();
       _startKitchenClockTimer();
       if (_isKitchenEnabled) {
@@ -498,9 +499,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       });
     }
 
-    // Sync user profile to ensure updated permissions take effect immediately
+    // Sync user profile and today's attendance branch to ensure branch & kitchen take effect immediately
     try {
       final profile = await ApiService.instance.fetchUserProfile();
+      Map<String, dynamic>? todayAttDoc;
+      try {
+        final targetUId = (profile['id'] ?? profile['_id'])?.toString() ?? uId;
+        todayAttDoc = await ApiService.instance.fetchTodayAttendanceDoc(
+          userId: targetUId.isNotEmpty ? targetUId : null,
+        );
+      } catch (_) {}
       if (profile.isNotEmpty) {
         uId = (profile['id'] ?? profile['_id'])?.toString() ?? '';
         final profileRole = profile['role']?.toString().toLowerCase() ?? '';
@@ -527,6 +535,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           await _storage.write(key: 'userName', value: profileName);
         }
         final dynamic resolvedBranchObj =
+            todayAttDoc?['loginBranch'] ??
             profile['lastLoginBranch'] ??
             profile['branch'] ??
             ((profile['kitchenBranches'] is List &&
@@ -645,15 +654,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             kitchenId = kitchenObj;
           }
 
-          if (kitchenId.isNotEmpty && kitchenName.isEmpty) {
+          if (kitchenId.isNotEmpty && syncedBranchId.isNotEmpty) {
             try {
               final kDetails = await ApiService.instance.fetchKitchenDetails(kitchenId);
-              kitchenName = kDetails['name']?.toString().trim() ?? '';
+              final bList = kDetails['branches'] as List?;
+              final matchesBranch = bList != null && bList.isNotEmpty
+                  ? bList.any((b) =>
+                      (b is Map ? (b['id'] ?? b['_id']) : b)?.toString().trim() ==
+                      syncedBranchId)
+                  : true;
+              if (!matchesBranch) {
+                kitchenId = '';
+                kitchenName = '';
+              } else if (kitchenName.isEmpty) {
+                kitchenName = kDetails['name']?.toString().trim() ?? '';
+              }
             } catch (_) {}
           }
 
           final userCats = profile['categories'] as List?;
-          if (userCats != null && userCats.isNotEmpty) {
+          if (kitchenId.isNotEmpty && userCats != null && userCats.isNotEmpty) {
             for (var c in userCats) {
               final cId = (c is Map ? (c['id'] ?? c['_id']) : c)?.toString() ?? '';
               if (cId.isNotEmpty && !categories.contains(cId)) {
