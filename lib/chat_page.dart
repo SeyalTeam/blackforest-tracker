@@ -69,16 +69,37 @@ class ChatPage extends StatefulWidget {
       final token = await ApiService.storage.read(key: 'token');
       if (token == null || token.isEmpty) return 0;
 
+      var userId = (await ApiService.storage.read(key: 'userId'))?.trim() ?? '';
+      if (userId.isEmpty) {
+        try {
+          final meRes = await http.get(
+            _apiUri('/api/users/me', queryParameters: {'depth': '0'}),
+            headers: _authHeaders(token),
+          );
+          if (meRes.statusCode == 200) {
+            final meJson = _decodeResponse(meRes);
+            final rawUser = meJson?['user'] is Map ? meJson!['user'] : meJson;
+            userId = _relationshipId(rawUser) ?? '';
+            if (userId.isNotEmpty) {
+              await ApiService.storage.write(key: 'userId', value: userId);
+            }
+          }
+        } catch (_) {}
+      }
+
+      final queryParams = <String, String>{
+        'limit': '500',
+        'depth': '1',
+        'sort': '-createdAt',
+        'where[recipientAudience][equals]': 'staff',
+        'where[status][not_equals]': 'read',
+        if (userId.isNotEmpty) 'where[staffUser][equals]': userId,
+      };
+
       final receiptsRes = await http.get(
         _apiUri(
           '/api/message-receipts',
-          queryParameters: {
-            'limit': '500',
-            'depth': '1',
-            'sort': '-createdAt',
-            'where[recipientAudience][equals]': 'staff',
-            'where[status][not_equals]': 'read',
-          },
+          queryParameters: queryParams,
         ),
         headers: _authHeaders(token),
       );
@@ -364,7 +385,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             '/api/messages',
             queryParameters: {
               'limit': '500',
-              'depth': '0',
+              'depth': '1',
               'sort': 'seq',
               'where[thread][equals]': thread.id,
             },
@@ -483,14 +504,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final currentUser = _currentUser;
     if (currentUser == null) return;
 
+    final pendingPatches = <Future<_MessageReceiptSummary?>>[];
+    final handledReceiptIds = <String>{};
+
     for (final message in messages) {
       if (message.isFromAdmin) {
         final receipt = receiptsByMessageId[message.id];
         if (receipt == null) continue;
+        handledReceiptIds.add(receipt.id);
 
         if (_isChatVisible) {
           if (receipt.status != 'read') {
-            unawaited(
+            pendingPatches.add(
               _patchReceiptStatus(
                 token: token,
                 receipt: receipt,
@@ -499,7 +524,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             );
           }
         } else if (receipt.status == 'sent') {
-          unawaited(
+          pendingPatches.add(
             _patchReceiptStatus(
               token: token,
               receipt: receipt,
@@ -508,6 +533,50 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           );
         }
       }
+    }
+
+    final threadId = _thread?.id;
+    if (_isChatVisible && threadId != null && threadId.isNotEmpty) {
+      try {
+        final unreadRes = await http.get(
+          _apiUri(
+            '/api/message-receipts',
+            queryParameters: {
+              'limit': '200',
+              'depth': '0',
+              'where[thread][equals]': threadId,
+              'where[recipientAudience][equals]': 'staff',
+              'where[status][not_equals]': 'read',
+            },
+          ),
+          headers: _authHeaders(token),
+        );
+        if (unreadRes.statusCode == 200) {
+          final unreadDocs =
+              (_decodeResponse(unreadRes)?['docs'] as List?) ?? const [];
+          for (final doc in unreadDocs) {
+            final receipt = _MessageReceiptSummary.fromJson(doc);
+            if (receipt == null || handledReceiptIds.contains(receipt.id)) {
+              continue;
+            }
+            handledReceiptIds.add(receipt.id);
+            pendingPatches.add(
+              _patchReceiptStatus(
+                token: token,
+                receipt: receipt,
+                status: 'read',
+              ),
+            );
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (pendingPatches.isNotEmpty) {
+      await Future.wait(pendingPatches);
+    }
+    if (_isChatVisible) {
+      ChatPage.setUnreadChatCount(0);
     }
   }
 
@@ -1208,15 +1277,20 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     if (message.messageType == 'report_rejection' &&
                         message.metadata != null)
                       _buildReportRejectionCard(message.metadata!)
-                    else
-                      Text(
-                        message.text,
-                        style: const TextStyle(
-                          fontSize: 14.5,
-                          color: Color(0xFF111B21),
-                          height: 1.3,
+                    else ...[
+                      if (message.attachmentUrl != null &&
+                          message.attachmentUrl!.isNotEmpty)
+                        _buildAttachmentWidget(message),
+                      if (message.text.isNotEmpty)
+                        Text(
+                          message.text,
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            color: Color(0xFF111B21),
+                            height: 1.3,
+                          ),
                         ),
-                      ),
+                    ],
                     const SizedBox(height: 4),
                     Row(
                       mainAxisSize: MainAxisSize.min,
@@ -1781,6 +1855,107 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
+  Widget _buildAttachmentWidget(_ChatMessage message) {
+    final url = message.attachmentUrl!;
+    final isVideo =
+        message.attachmentType == 'video' || message.messageType == 'video';
+    if (isVideo) {
+      return Container(
+        margin: EdgeInsets.only(bottom: message.text.isNotEmpty ? 6 : 0),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF1F5F9),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.videocam_rounded, size: 18, color: _whatsAppDarkGreen),
+            SizedBox(width: 6),
+            Text(
+              'Video attachment',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: message.text.isNotEmpty ? 6 : 0),
+      child: GestureDetector(
+        onTap: () {
+          showDialog<void>(
+            context: context,
+            builder: (ctx) => Dialog(
+              backgroundColor: Colors.black,
+              insetPadding: const EdgeInsets.all(12),
+              child: Stack(
+                children: [
+                  InteractiveViewer(
+                    child: Image.network(
+                      url,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => const Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'Unable to load image',
+                          style: TextStyle(color: Colors.white),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: IconButton(
+                      icon: const Icon(Icons.close, color: Colors.white),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 240, maxWidth: 240),
+            child: Image.network(
+              url,
+              fit: BoxFit.cover,
+              loadingBuilder: (context, child, progress) {
+                if (progress == null) return child;
+                return const SizedBox(
+                  height: 120,
+                  width: 160,
+                  child: Center(
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: _whatsAppDarkGreen,
+                    ),
+                  ),
+                );
+              },
+              errorBuilder: (_, __, ___) => const Padding(
+                padding: EdgeInsets.all(12),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.broken_image_outlined, size: 18, color: Colors.grey),
+                    SizedBox(width: 6),
+                    Text('Image unavailable', style: TextStyle(fontSize: 12.5)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _rejectionInfoRow(String label, String value, {bool highlight = false}) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 3),
@@ -1952,6 +2127,8 @@ class _ChatMessage {
   final String recipientAudience;
   final String messageType;
   final Map<String, dynamic>? metadata;
+  final String? attachmentUrl;
+  final String? attachmentType;
   final String text;
   final int seq;
   final DateTime createdAt;
@@ -1964,6 +2141,8 @@ class _ChatMessage {
     this.recipientAudience = '',
     this.messageType = 'text',
     this.metadata,
+    this.attachmentUrl,
+    this.attachmentType,
     required this.text,
     required this.seq,
     required this.createdAt,
@@ -1975,7 +2154,9 @@ class _ChatMessage {
       senderRole == 'superadmin' ||
       senderRole == 'account' ||
       senderRole == 'watcher' ||
-      senderRole == 'manager';
+      senderRole == 'manager' ||
+      senderRole == 'ai' ||
+      senderRole == 'assistant';
 
   static _ChatMessage? fromJson(dynamic json) {
     if (json is! Map<String, dynamic>) return null;
@@ -1991,10 +2172,28 @@ class _ChatMessage {
     final text = _stringValue(json['text']) ?? '';
     final seq = _intValue(json['seq']) ?? 0;
 
+    String? attachmentUrl;
+    String? attachmentType;
+    final rawAttachment = json['attachment'];
+    if (rawAttachment is Map) {
+      attachmentType = _stringValue(rawAttachment['attachmentType']);
+      final rawUrl = _stringValue(rawAttachment['url']);
+      if (rawUrl != null) {
+        if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+          attachmentUrl = rawUrl;
+        } else {
+          final root = ApiService.baseUrl.replaceFirst(RegExp(r'/api/?$'), '');
+          attachmentUrl = '$root${rawUrl.startsWith('/') ? '' : '/'}$rawUrl';
+        }
+      }
+    }
+
     if (id == null ||
         threadId == null ||
         createdAt == null ||
-        (text.isEmpty && messageType != 'report_rejection')) {
+        (text.isEmpty &&
+            messageType != 'report_rejection' &&
+            attachmentUrl == null)) {
       return null;
     }
 
@@ -2006,6 +2205,8 @@ class _ChatMessage {
       recipientAudience: _stringValue(json['recipientAudience']) ?? '',
       messageType: messageType,
       metadata: metadata,
+      attachmentUrl: attachmentUrl,
+      attachmentType: attachmentType,
       text: text,
       seq: seq,
       createdAt: createdAt,
