@@ -1916,22 +1916,26 @@ class _ProfilePageState extends State<ProfilePage> {
     });
 
     // Mandatory Task Completion Gate before Punch Out:
-    // If employee has pending non-random tasks, open DailyTasksPage so they
-    // complete all tasks first, then return and tap Punch Out again.
+    // If employee has pending non-random "before_punch_out" tasks, open BeforePunchOutTasksPage so they
+    // complete all closing tasks first, then return and tap Punch Out again to end their work.
     try {
       final tasksRes = await ApiService.instance.fetchMyDailyTasks();
       if (tasksRes['success'] == true && tasksRes['tasks'] is List) {
-        final nonRandomTasks = (tasksRes['tasks'] as List)
+        final punchOutTasks = (tasksRes['tasks'] as List)
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .where(
               (t) =>
                   (t['frequency']?.toString() ?? '').toLowerCase().trim() !=
-                  'random',
+                      'random' &&
+                  (t['taskTiming']?.toString() ?? 'after_punch_in')
+                          .toLowerCase()
+                          .trim() ==
+                      'before_punch_out',
             )
             .toList();
 
-        final pendingTasks = nonRandomTasks.where((t) {
+        final pendingTasks = punchOutTasks.where((t) {
           final status = t['status']?.toString().toLowerCase().trim();
           final hasStatus = status != null && status.isNotEmpty;
           final completedFlag = t['completed'] == true;
@@ -1946,7 +1950,7 @@ class _ProfilePageState extends State<ProfilePage> {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(
-                  'You have ${pendingTasks.length} pending task(s)! Complete them first, then tap Punch Out again.',
+                  'You have ${pendingTasks.length} punch-out task(s)! Complete them first, then tap Punch Out again.',
                 ),
                 backgroundColor: const Color(0xFFEA580C),
                 duration: const Duration(seconds: 4),
@@ -1955,9 +1959,10 @@ class _ProfilePageState extends State<ProfilePage> {
             await Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (context) => DailyTasksPage(
+                builder: (context) => BeforePunchOutTasksPage(
+                  employeeName: _employeeName ?? 'Team Member',
+                  employeeRole: _employeeRole ?? '',
                   attendanceId: _attendanceDocId,
-                  isMandatoryPunchOutGate: true,
                 ),
               ),
             );
